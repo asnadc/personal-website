@@ -41,6 +41,7 @@ static const int8_t BAYER[4][4] = {
 /* Per-frame shared state */
 typedef struct {
     float t;
+    float steer;
     float ship_enter;
     float world_vis;
     float tree_growth;
@@ -923,12 +924,12 @@ static void draw_vehicle(const FrameCtx *c) {
     if (enter <= 0.001f) return;
 
     float bob = fast_sin(c->t * 2.5f) * 2.2f;
-    float cx_f = (float)(W / 2) + c->curve * 15.0f + fast_sin(c->t * 0.85f) * 5.0f;
+    float cx_f = (float)(W / 2) + c->curve * 15.0f + fast_sin(c->t * 0.85f) * 5.0f + c->steer * 24.0f;
     float cy_f = lerp_f((float)(H + 24), 148.0f, enter) + bob;
 
     int cx = (int)cx_f;
     int cy = (int)cy_f;
-    float bank = c->curve * 0.24f;
+    float bank = c->curve * 0.24f + c->steer * 0.16f;
 
     /* 1. Soft ground shadow underneath the craft */
     int shadow_y = (int)lerp_f((float)(H + 28), 167.0f, enter);
@@ -948,7 +949,7 @@ static void draw_vehicle(const FrameCtx *c) {
         for (int s = 1; s <= 15; s++) {
             float u = (float)s / 15.0f;
             float fade = (1.0f - u) * (1.0f - u) * 0.34f * enter;
-            int px = (int)(tip_x - c->curve * u * u * 7.5f + (float)side * u * 2.5f);
+            int px = (int)(tip_x - (c->curve + c->steer * 0.6f) * u * u * 7.5f + (float)side * u * 2.5f);
             int py = (int)(tip_y + (float)s * 0.85f);
             blend_alpha(px, py, 160, 232, 255, fade);
             if (s < 8) {
@@ -1005,7 +1006,8 @@ static void draw_vehicle(const FrameCtx *c) {
     }
 
     /* 6. Twin rear ion thrusters with steady glow */
-    float pulse = 0.88f + 0.12f * fast_sin(c->t * 7.5f);
+    float abs_steer = c->steer < 0.0f ? -c->steer : c->steer;
+    float pulse = (0.88f + 0.12f * fast_sin(c->t * 7.5f)) * (1.0f + abs_steer * 0.12f);
     for (int side = -1; side <= 1; side += 2) {
         int tx = cx + side * 4;
         int ty = cy + 3 + (int)((float)(side * 4) * bank);
@@ -1028,8 +1030,9 @@ static void draw_vehicle(const FrameCtx *c) {
 
 /* --- Main continuous multi-biome journey pipeline --- */
 
-static void init_frame_ctx(float t, FrameCtx *c) {
+static void init_frame_ctx(float t, float steer, FrameCtx *c) {
     c->t           = t;
+    c->steer       = clamp_f(steer, -1.0f, 1.0f);
     c->ship_enter  = smoothstep(0.0f, 2.6f, t);
     c->world_vis   = smoothstep(0.0f, 7.5f, t);
     c->tree_growth = smoothstep(1.0f, 6.5f, t);
@@ -1038,7 +1041,7 @@ static void init_frame_ctx(float t, FrameCtx *c) {
     get_biomes(t, &c->w_val, &c->w_coast, &c->w_alp);
 
     c->curve       = c->world_vis * (fast_sin(t * 0.24f) * 1.0f + fast_sin(t * 0.11f + 1.1f) * 0.55f);
-    c->curve_drift = c->world_vis * fast_sin(t * 0.11f) * 2.4f;
+    c->curve_drift = c->world_vis * (fast_sin(t * 0.11f) * 2.4f + c->steer * 0.45f);
     c->sun_x       = 236.0f - c->curve_drift * 5.0f;
 
     c->fog_r = (int)biome_mix(c, 8.0f,  54.0f, 14.0f);
@@ -1046,9 +1049,9 @@ static void init_frame_ctx(float t, FrameCtx *c) {
     c->fog_b = (int)biome_mix(c, 76.0f, 68.0f, 86.0f);
 }
 
-static void render_journey(float t) {
+static void render_journey(float t, float steer) {
     FrameCtx ctx;
-    init_frame_ctx(t, &ctx);
+    init_frame_ctx(t, steer, &ctx);
 
     draw_sky(&ctx);
     draw_stars(&ctx);
@@ -1069,6 +1072,6 @@ uint32_t *get_fb(void) {
     return fb;
 }
 
-void render(float t) {
-    render_journey(t);
+void render(float t, float steer) {
+    render_journey(t, steer);
 }

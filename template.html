@@ -226,6 +226,25 @@
           let rafId = 0;
           let lastTime = 0;
           let elapsed = 0;
+          let steer = 0;
+          let targetSteer = 0;
+          let idleTime = 0;
+
+          const setTargetFromX = (clientX) => {
+            const norm = (clientX / (innerWidth || 1)) * 2 - 1;
+            targetSteer = Math.max(-1, Math.min(1, norm));
+            idleTime = 0;
+          };
+
+          const resetSteer = () => {
+            targetSteer = 0;
+          };
+
+          addEventListener("pointermove", (e) => setTargetFromX(e.clientX), {
+            passive: true,
+          });
+          addEventListener("pointerleave", resetSteer, { passive: true });
+          addEventListener("blur", resetSteer);
 
           const stop = () => {
             if (rafId) {
@@ -238,9 +257,16 @@
           const frame = (now) => {
             rafId = 0;
             if (document.hidden) return;
-            if (lastTime) elapsed += Math.min((now - lastTime) * 0.001, 0.1);
+            const dt = lastTime ? Math.min((now - lastTime) * 0.001, 0.1) : 0;
             lastTime = now;
-            render(elapsed);
+            elapsed += dt;
+
+            idleTime += dt;
+            if (idleTime > 2.5) targetSteer = 0;
+            steer += (targetSteer - steer) * Math.min(1, dt * 4.5);
+            if (Math.abs(steer) < 0.0005 && targetSteer === 0) steer = 0;
+
+            render(elapsed, steer);
             ctx.putImageData(imageData, 0, 0);
             rafId = requestAnimationFrame(frame);
           };
