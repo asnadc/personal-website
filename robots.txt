@@ -1,2 +1,9 @@
+# asnadc.com - Crawler rules
 User-agent: *
 Allow: /
+
+# Prevent indexing of local source/build files if uploaded by mistake
+Disallow: /template.html
+Disallow: /*.c$
+Disallow: /*.sh$
+Disallow: /*.wasm$

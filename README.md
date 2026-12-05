@@ -1,42 +1,61 @@
 # asnadc.com
-**Single-file personal landing page** implementing raw WebGL raymarching and vanilla JavaScript architecture, available at **[asnadc.com](https://asnadc.com)**
+
+**Single-file personal landing page and procedural demoscene engine**, powered by freestanding C99 compiled to WebAssembly 1.0 MVP, live at **[asnadc.com](https://asnadc.com)**.
 
 ## Concept
-This project prioritizes raw web standards over the volatile ecosystems of frontend frameworks, creating an immersive experience with just a few kilobytes of code, completely free from heavy dependencies or complex build tools.
+
+This project rejects bloated frontend toolchains and runtime dependencies in favor of low-level software rendering and raw web standards. The entire visual engine is written in freestanding C99, compiled to a tiny WebAssembly binary, and inlined into a single self-contained `index.html` ready for plain FTP deployment.
 
 ## Technical Stack
-* Architecture: Single-File Component (HTML5/CSS3/JS);
-* Graphics: WebGL 1.0 API + GLSL Fragment Shader (selected for maximum cross-device compatibility);
-* External Dependencies: None;
-* Assets: Base64 encoded inline SVG (Favicon).
+
+* **Engine:** Freestanding C99 (`-nostdlib`, zero `libc`/`libm` dependencies)
+* **Compilation Target:** WebAssembly 1.0 MVP (`wasm32`, `-mcpu=mvp`) for maximum cross-browser compatibility without special HTTP headers (`COOP`/`COEP`)
+* **Graphics:** `320×180` RGBA software framebuffer in linear memory, upscaled via Canvas 2D (`image-rendering: pixelated`)
+* **Packaging:** Base64-inlined Wasm inside a single `index.html` (zero MIME-type issues on minimal FTP hosts; works offline via `file://`)
+* **Assets:** URL-encoded inline SVG favicon and native system fonts
+* **External Dependencies:** None
 
 ## Implementation Details
 
-### Visuals (GLSL Fragment Shader)
-The visual core is a custom program written in GLSL (OpenGL Shading Language) executed directly on the GPU. Instead of standard polygon rasterization, the Fragment Shader determines the color of every single pixel via Raymarching.
-* Distance Function: Generates fractal geometry using iterative space folding, absolute positioning, and clamping;
-* Rendering: Per-pixel ray casting calculating surface distance and depth;
-* Post-Processing: Distance-based fog mixing for depth perception.
+### Software Rasterizer (`demo.c`)
+All visuals are computed per-pixel directly on the CPU into a static RGBA framebuffer (`uint32_t fb[W * H]`), avoiding GPU driver inconsistencies while keeping the binary footprint around 1 KB.
+* **Deterministic Math:** Custom O(1) trigonometric approximations with no external math library.
+* **Modular Architecture:** Designed to grow into a multi-act choreographed demo with timeline control, transitions, and procedural effects.
 
-### Performance & Optimization
-* Bot Detection Logic: Regex-based analysis of navigator.userAgent;
-    * Action: Disables WebGL context initialization for crawlers,
-    * Result: Static fallback background, instant TTI, and maximized SEO scoring.
-* Resource Management: Listens to visibilitychange events;
-    * Action: Immediate cancellation of requestAnimationFrame loop when the tab is inactive,
-    * Result: Zero CPU/GPU usage in background.
-* Context Config: Disables antialias and depth buffers to minimize GPU memory footprint.
+### Micro-Loader & Runtime (`template.html`)
+JavaScript is strictly limited to a minimal ~20-line static display driver that maps the Wasm linear memory to an `ImageData` buffer.
+* **Early Bailout:** Bot detection (`navigator.userAgent`), `prefers-reduced-motion`, and `WebAssembly` support are checked *before* decoding or instantiating the binary.
+* **Graceful Fallback:** Crawlers, reduced-motion users, and no-JS environments receive an instant static CSS gradient background and fully readable HTML with zero layout shift.
+* **Resource Management:** Pauses `requestAnimationFrame` on `visibilitychange` and clamps frame delta-time (`dt <= 0.1s`) so switching tabs never causes animation jumps or background CPU usage.
 
-### Styling & Layout
-* CSS Variables: Centralized theme management;
-* Layout: Flexbox for vertical/horizontal centering; z-index layering for canvas/overlay separation;
-* Animations: Hardware-accelerated CSS transitions for entry effects and hover states.
+## Project Structure
 
-## Usage
-No build pipeline, package manager, or bundler required.
+```text
+.
+├── demo.c          # Freestanding C99 demoscene engine
+├── template.html   # Page markup, CSS, and static Wasm display driver
+├── build.sh        # Compiles demo.c -> demo.wasm and embeds it into index.html
+├── index.html      # Self-contained build artifact (ready for FTP upload)
+├── robots.txt      # Crawler rules
+├── LICENSE         # MIT License
+└── README.md
+```
 
-* Open index.html in any browser;
-* That's it.
+## Build & Usage
+
+### Requirements
+* `clang` and `lld` (on Arch / EndeavourOS: `sudo pacman -S clang lld`)
+
+### Build
+```bash
+chmod +x build.sh
+./build.sh
+```
+
+### Deploy / Run
+* **Local:** Open `index.html` directly in any browser (`file://` works out of the box).
+* **FTP Hosting:** Upload `index.html` and `robots.txt` to your web root. That's it.
 
 ## License
+
 Distributed under the MIT License, see [LICENSE](LICENSE) for more information.

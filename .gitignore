@@ -1,0 +1,19 @@
+# Build artifacts (C99 -> WebAssembly)
+*.wasm
+*.wat
+*.o
+*.bc
+*.map
+
+# Clang / LSP cache
+.cache/
+compile_commands.json
+
+# Editors & OS junk
+*~
+*.swp
+*.swo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

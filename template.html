@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>asnadc | Andrea Sacco | dev</title>
+    <meta
+      name="description"
+      content="Digital Hub of Andrea Sacco • Software Developer. Connect via official profiles: asnadc on { GitHub or Codeberg } and andreasaccodev on LinkedIn."
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://asnadc.com" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://asnadc.com/" />
+    <meta property="og:title" content="asnadc | Andrea Sacco | dev" />
+    <meta
+      property="og:description"
+      content="Digital Hub of Andrea Sacco • Software Developer."
+    />
+    <meta property="og:locale" content="en_US" />
+
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' style='stop-color:%2300f2ff'/%3E%3Cstop offset='100%25' style='stop-color:%230066ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' fill='url(%23g)' rx='12'/%3E%3C/svg%3E"
+      type="image/svg+xml"
+    />
+
+    <style>
+      :root {
+        --bg-fallback: #000d33;
+        --overlay-color: rgba(0, 6, 24, 0.35);
+        --text-main: #ffffff;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          Roboto,
+          "Helvetica Neue",
+          "Noto Sans",
+          "Liberation Sans",
+          Arial,
+          sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        color: var(--text-main);
+        background: radial-gradient(circle at 50% 40%, #004488, var(--bg-fallback));
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        overflow: hidden;
+      }
+
+      #screen {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        object-fit: cover;
+        image-rendering: pixelated;
+        z-index: -2;
+        display: block;
+      }
+
+      .overlay {
+        position: fixed;
+        inset: 0;
+        background-color: var(--overlay-color);
+        z-index: -1;
+      }
+
+      main {
+        position: relative;
+        z-index: 1;
+        padding: 1.5rem;
+        max-width: 800px;
+        animation: fadeIn 0.8s ease-out;
+      }
+
+      h1 {
+        font-weight: 700;
+        margin: 0 0 0.5rem 0;
+        font-size: 2.5rem;
+        letter-spacing: -0.03em;
+        text-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+      }
+
+      p {
+        font-size: 1.1rem;
+        margin: 0;
+        opacity: 0.95;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+        font-weight: 400;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.4);
+        transition:
+          border-bottom-color 0.2s ease,
+          opacity 0.2s ease;
+        padding-bottom: 2px;
+      }
+
+      a:hover {
+        border-bottom-color: var(--text-main);
+        opacity: 1;
+      }
+
+      .separator {
+        margin: 0 0.5rem;
+        opacity: 0.6;
+      }
+
+      .copyright {
+        margin-top: 2rem;
+        font-size: 0.85rem;
+        opacity: 0.7;
+      }
+
+      @keyframes fadeIn {
+        from {
+          opacity: 0;
+          transform: translateY(10px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @media (max-width: 600px) {
+        h1 {
+          font-size: 2rem;
+        }
+        p {
+          font-size: 1rem;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        main {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="screen" width="320" height="180"></canvas>
+    <div class="overlay"></div>
+
+    <main>
+      <h1>Andrea Sacco</h1>
+      <p>
+        <a href="https://github.com/asnadc" title="GitHub Profile">asnadc</a>
+        <span class="separator">|</span>
+        <a
+          href="https://linkedin.com/in/andreasaccodev"
+          title="LinkedIn Profile"
+          >andreasaccodev</a
+        >
+        <span class="separator">|</span>
+        profile:
+        <a
+          href="https://codeberg.org/asnadc/.profile/src/branch/main"
+          title="English Profile on Codeberg"
+          >EN</a
+        >
+        /
+        <a
+          href="https://codeberg.org/asnadc/.profile/src/branch/italian"
+          title="Italian Profile on Codeberg"
+          >IT</a
+        >
+      </p>
+
+      <div class="copyright">© 2026 Andrea Sacco (asnadc)</div>
+    </main>
+
+    <script>
+      (async () => {
+        const isBot = /bot|googlebot|lighthouse|crawler|spider|robot|crawling/i.test(
+          navigator.userAgent,
+        );
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (isBot || reduced || typeof WebAssembly !== "object") return;
+
+        const b64 = "__WASM_B64__";
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const { instance } = await WebAssembly.instantiate(bytes);
+        const { memory, get_fb, render } = instance.exports;
+
+        const cv = document.getElementById("screen");
+        const ctx = cv.getContext("2d");
+        const img = new ImageData(
+          new Uint8ClampedArray(memory.buffer, get_fb(), cv.width * cv.height * 4),
+          cv.width,
+          cv.height,
+        );
+
+        let raf = 0;
+        let last = 0;
+        let elapsed = 0;
+
+        const loop = (now) => {
+          if (document.hidden) return;
+          if (last) elapsed += Math.min((now - last) * 0.001, 0.1);
+          last = now;
+          render(elapsed);
+          ctx.putImageData(img, 0, 0);
+          raf = requestAnimationFrame(loop);
+        };
+
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) {
+            cancelAnimationFrame(raf);
+            last = 0;
+          } else {
+            raf = requestAnimationFrame(loop);
+          }
+        });
+
+        raf = requestAnimationFrame(loop);
+      })();
+    </script>
+  </body>
+</html>
