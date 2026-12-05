@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-clang --target=wasm32 -mcpu=mvp -O3 -flto -nostdlib \
+clang --target=wasm32 -mcpu=mvp -O3 -flto -ffreestanding -fno-builtin -nostdlib \
   -Wl,--no-entry \
   -Wl,--export=get_fb \
   -Wl,--export=render \
