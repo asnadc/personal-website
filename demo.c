@@ -951,7 +951,7 @@ static void draw_trees(const FrameCtx *c) {
             float size_var = 0.80f + hash_f(seed + 2u) * 0.45f;
 
             int sx = (int)(road_cx + (float)side * lateral * dy * tree_x_k);
-            int tree_h = (int)(c->tree_growth * size_var * (54.0f * c->w_scale / (z_norm * 0.42f + 0.55f)));
+            int tree_h = (int)(c->tree_growth * size_var * (54.0f / (z_norm * 0.42f + 0.55f)));
 
             if (rc > 0.5f) {
                 draw_palm(sx, sy, tree_h, fog, c->fog_r, c->fog_g, c->fog_b);
