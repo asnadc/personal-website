@@ -11,6 +11,7 @@
 #define MAX_PIXELS 81920
 
 #define NUM_STARS 150
+#define NUM_BLOCK_ROWS 15
 #define NUM_BIRDS 7
 #define NUM_SNOW 72
 #define NUM_CLOUDS 8
@@ -75,6 +76,9 @@ typedef struct {
     float curve;
     float curve_drift;
     float sun_x;
+    int fog_r;
+    int fog_g;
+    int fog_b;
 } FrameCtx;
 
 /* Mountain ridge shading parameters */
@@ -85,6 +89,16 @@ typedef struct {
     float val_g0, val_gk, cst_g0, cst_gk, alp_g0, alp_gk;
     float val_b0, val_bk, cst_b0, cst_bk, alp_b0, alp_bk;
 } RidgeStyle;
+
+/* Biome-specific architectural material palette */
+typedef struct {
+    float fr, fg, fb_c;     /* Front facade base */
+    float sr, sg, sb_c;     /* Road-facing side facade */
+    float rr, rg, rb;       /* Edge / roofline highlight */
+    float wr, wg, wb;       /* Primary window / glass accent */
+    float ar, ag, ab;       /* Secondary warm / beacon accent */
+    int snow_cap;
+} ArchPalette;
 
 /* --- Freestanding math utilities (zero libm) --- */
 
@@ -211,6 +225,17 @@ static void blend_alpha(int x, int y, int sr, int sg, int sb, float a) {
     int g = (int)((float)dg + ((float)sg - (float)dg) * a);
     int b = (int)((float)db + ((float)sb - (float)db) * a);
     fb[y * fb_w + x] = rgba(r, g, b);
+}
+
+static void draw_hline(int x0, int x1, int y, int r, int g, int b) {
+    if (y < 0 || y >= fb_h) return;
+    if (x0 > x1) { int tmp = x0; x0 = x1; x1 = tmp; }
+    if (x1 < 0 || x0 >= fb_w) return;
+    if (x0 < 0) x0 = 0;
+    if (x1 >= fb_w) x1 = fb_w - 1;
+    int scan = (y & 1) ? 7 : 8;
+    uint32_t col = rgba((r * scan) >> 3, (g * scan) >> 3, (b * scan) >> 3);
+    for (int x = x0; x <= x1; x++) fb[y * fb_w + x] = col;
 }
 
 /* --- Sky gradient + Amiga Copperbars --- */
@@ -848,6 +873,469 @@ static void draw_ground(const FrameCtx *c) {
     }
 }
 
+/* --- Procedural multi-tier futuristic urbanism (kitbashed architecture) --- */
+
+static void draw_contact_ao(int cx, int base_y, int half_w, float fog) {
+    if (half_w < 1 || base_y < 0 || base_y >= fb_h) return;
+    int x0 = cx - half_w - 1;
+    int x1 = cx + half_w + 1;
+    if (x1 < 0 || x0 >= fb_w) return;
+    if (x0 < 0) x0 = 0;
+    if (x1 >= fb_w) x1 = fb_w - 1;
+
+    float a0 = 0.34f * fog;
+    float a1 = 0.18f * fog;
+    for (int x = x0; x <= x1; x++) {
+        blend_alpha(x, base_y, 0, 4, 12, a0);
+        if (base_y + 1 < fb_h) blend_alpha(x, base_y + 1, 0, 4, 12, a1);
+    }
+}
+
+/* Taperable 2-face 3D prism with 4 building-local facade styles (zero shimmer) */
+static void draw_prism(int cx, int base_y, int bot_hw, int top_hw, int height,
+                       int side, float fog, int fog_r, int fog_g, int fog_b,
+                       const ArchPalette *p, uint32_t seed,
+                       int facade_style, int num_floors, int roof_slant) {
+    if (height < 2) return;
+    if (bot_hw < 1) bot_hw = 1;
+    if (top_hw < 1) top_hw = 1;
+
+    int max_hw = bot_hw > top_hw ? bot_hw : top_hw;
+    int y0 = base_y - height;
+    if (cx + max_hw < 0 || cx - max_hw >= fb_w || base_y < 0 || y0 >= fb_h) return;
+
+    int f_r = (int)lerp_f((float)fog_r, p->fr, fog);
+    int f_g = (int)lerp_f((float)fog_g, p->fg, fog);
+    int f_b = (int)lerp_f((float)fog_b, p->fb_c, fog);
+
+    int s_r = (int)lerp_f((float)fog_r, p->sr, fog);
+    int s_g = (int)lerp_f((float)fog_g, p->sg, fog);
+    int s_b = (int)lerp_f((float)fog_b, p->sb_c, fog);
+
+    int r_r = (int)lerp_f((float)fog_r, p->rr, fog);
+    int r_g = (int)lerp_f((float)fog_g, p->rg, fog);
+    int r_b = (int)lerp_f((float)fog_b, p->rb, fog);
+
+    int use_alt = ((seed >> 9) & 3u) == 0u;
+    int w_r = (int)lerp_f((float)fog_r, use_alt ? p->ar : p->wr, fog);
+    int w_g = (int)lerp_f((float)fog_g, use_alt ? p->ag : p->wg, fog);
+    int w_b = (int)lerp_f((float)fog_b, use_alt ? p->ab : p->wb, fog);
+
+    int sn_r = (int)lerp_f((float)fog_r, 188.0f, fog);
+    int sn_g = (int)lerp_f((float)fog_g, 224.0f, fog);
+    int sn_b = (int)lerp_f((float)fog_b, 244.0f, fog);
+
+    int slant_h = (roof_slant != 0 && height >= 8 && top_hw >= 3) ? (height / 5) : 0;
+    if (slant_h > 6) slant_h = 6;
+
+    int y_start = y0 < 0 ? 0 : y0;
+    int y_end   = base_y >= fb_h ? (fb_h - 1) : base_y;
+
+    for (int y = y_start; y <= y_end; y++) {
+        int dy = y - y0;
+        int hw = top_hw + ((bot_hw - top_hw) * dy) / height;
+        if (hw < 1) hw = 1;
+
+        int x0 = cx - hw;
+        int x1 = cx + hw;
+
+        if (slant_h > 0 && dy < slant_h) {
+            int trim = ((slant_h - dy) * hw) / (slant_h + 1);
+            if (roof_slant > 0) x0 += trim;
+            else x1 -= trim;
+            if (x0 > x1) continue;
+        }
+
+        if (dy == 0) {
+            if (p->snow_cap) draw_hline(x0, x1, y, sn_r, sn_g, sn_b);
+            else draw_hline(x0, x1, y, r_r, r_g, r_b);
+            continue;
+        }
+
+        int cur_w = x1 - x0;
+        int side_w = (cur_w * 2) / 9;
+        if (side_w < 1 && cur_w >= 4) side_w = 1;
+        int split_x = (side < 0) ? (x1 - side_w) : (x0 + side_w);
+
+        if (side < 0) {
+            draw_hline(x0, split_x, y, f_r, f_g, f_b);
+            if (split_x + 1 <= x1) draw_hline(split_x + 1, x1, y, s_r, s_g, s_b);
+        } else {
+            if (x0 <= split_x - 1) draw_hline(x0, split_x - 1, y, s_r, s_g, s_b);
+            draw_hline(split_x, x1, y, f_r, f_g, f_b);
+        }
+
+        /* Vertical bevel highlight on the road-facing corner */
+        if (cur_w >= 5) {
+            put_px(split_x, y, r_r, r_g, r_b);
+        }
+
+        /* Style 1: Vertical luminous fins running cleanly along the facade */
+        if (facade_style == 1 && cur_w >= 5 && dy >= slant_h + 2 && dy <= height - 2) {
+            int fx0 = (side < 0) ? (x0 + 1) : (split_x + 1);
+            int fx1 = (side < 0) ? (split_x - 1) : (x1 - 1);
+            int fw = fx1 - fx0;
+            if (fw >= 2) {
+                put_px(fx0 + fw / 2, y, w_r, w_g, w_b);
+                if (fw >= 8) {
+                    put_px(fx0 + fw / 4, y, w_r, w_g, w_b);
+                    put_px(fx0 + (fw * 3) / 4, y, w_r, w_g, w_b);
+                }
+            }
+        }
+    }
+
+    /* Styles 0, 2, 3: Building-local horizontal floor details (locked to facade) */
+    if (facade_style != 1 && num_floors > 1 && height >= 8 && max_hw >= 2) {
+        int end_f = (facade_style == 3) ? 2 : num_floors;
+
+        for (int f = 1; f < end_f; f++) {
+            uint32_t fh = hash_u32(seed ^ (uint32_t)(f * 31));
+            if (facade_style != 3 && (fh & 3u) == 0u) continue;
+
+            int wy = y0 + (f * height) / num_floors;
+            if (wy <= y0 + slant_h + 1 || wy >= base_y - 1) continue;
+
+            int dy = wy - y0;
+            int hw = top_hw + ((bot_hw - top_hw) * dy) / height;
+            if (hw < 2) continue;
+
+            int x0 = cx - hw;
+            int x1 = cx + hw;
+            int side_w = ((x1 - x0) * 2) / 9;
+            if (side_w < 1 && (x1 - x0) >= 4) side_w = 1;
+            int split_x = (side < 0) ? (x1 - side_w) : (x0 + side_w);
+
+            int fx0 = (side < 0) ? (x0 + 2) : (split_x + 2);
+            int fx1 = (side < 0) ? (split_x - 2) : (x1 - 2);
+            int fw = fx1 - fx0 + 1;
+            if (fw < 2) continue;
+
+            if (facade_style == 0 || facade_style == 3) {
+                /* Continuous architectural ribbon window or brutalist upper gallery */
+                draw_hline(fx0, fx1, wy, w_r, w_g, w_b);
+                if (fw >= 7 && facade_style == 0) {
+                    put_px(fx0 + fw / 2, wy, f_r, f_g, f_b);
+                }
+            } else {
+                /* Style 2: Asymmetric lit window cells in local facade coordinates */
+                int cols = fw >= 10 ? 4 : (fw >= 5 ? 3 : 2);
+                for (int col = 0; col < cols; col++) {
+                    if (((fh >> (col + 2)) & 3u) == 0u) continue;
+                    int wx0 = fx0 + (col * fw) / cols;
+                    int wx1 = fx0 + ((col + 1) * fw) / cols - 2;
+                    if (wx1 < wx0) wx1 = wx0;
+                    draw_hline(wx0, wx1, wy, w_r, w_g, w_b);
+                }
+            }
+        }
+    }
+}
+
+/* Geodesic / observatory dome with directional shading and latitude accents */
+static void draw_dome(int cx, int base_y, int rx, int ry, int side,
+                      float fog, int fog_r, int fog_g, int fog_b,
+                      const ArchPalette *p) {
+    if (rx < 2 || ry < 2) return;
+    if (cx + rx < 0 || cx - rx >= fb_w || base_y < 0 || base_y - ry >= fb_h) return;
+
+    float inv_rx2 = 1.0f / (float)(rx * rx);
+    float inv_ry2 = 1.0f / (float)(ry * ry);
+
+    int dy_min = 0;
+    int dy_max = ry;
+    if (base_y - dy_max < 0) dy_max = base_y;
+    if (base_y >= fb_h) dy_min = base_y - (fb_h - 1);
+
+    int dx_min = -rx;
+    int dx_max = rx;
+    if (cx + dx_min < 0) dx_min = -cx;
+    if (cx + dx_max >= fb_w) dx_max = fb_w - 1 - cx;
+
+    for (int dy = dy_min; dy <= dy_max; dy++) {
+        int y = base_y - dy;
+        float ny = (float)dy / (float)ry;
+        float dy2 = (float)(dy * dy) * inv_ry2;
+
+        for (int dx = dx_min; dx <= dx_max; dx++) {
+            float d2 = (float)(dx * dx) * inv_rx2 + dy2;
+            if (d2 > 1.0f) continue;
+
+            float nx = (float)dx / (float)rx;
+            float lit = (side < 0) ? (nx * 0.45f + 0.50f) : (-nx * 0.45f + 0.50f);
+            lit = clamp_f(lit + ny * 0.35f, 0.0f, 1.0f);
+
+            float br = lerp_f(p->fr, p->rr, lit * 0.72f);
+            float bg = lerp_f(p->fg, p->rg, lit * 0.72f);
+            float bb = lerp_f(p->fb_c, p->rb, lit * 0.72f);
+
+            /* Subtle luminous latitude ring near dome base */
+            if (dy == 1 || (ry >= 7 && dy == ry / 2 && ((dx & 1) == 0))) {
+                br = lerp_f(br, p->wr, 0.55f);
+                bg = lerp_f(bg, p->wg, 0.55f);
+                bb = lerp_f(bb, p->wb, 0.55f);
+            } else if (p->snow_cap && ny > 0.72f) {
+                br = lerp_f(br, 188.0f, 0.65f);
+                bg = lerp_f(bg, 224.0f, 0.65f);
+                bb = lerp_f(bb, 244.0f, 0.65f);
+            }
+
+            put_px(cx + dx, y,
+                   (int)lerp_f((float)fog_r, br, fog),
+                   (int)lerp_f((float)fog_g, bg, fog),
+                   (int)lerp_f((float)fog_b, bb, fog));
+        }
+    }
+}
+
+/* Slender summit mast(s) with calm steady aviation beacon */
+static void draw_spire(int cx, int top_y, int spire_h, float fog,
+                       int fog_r, int fog_g, int fog_b,
+                       const ArchPalette *p, int twin, int span) {
+    if (spire_h < 2) return;
+    int mr = (int)lerp_f((float)fog_r, p->rr * 0.85f, fog);
+    int mg = (int)lerp_f((float)fog_g, p->rg * 0.85f, fog);
+    int mb = (int)lerp_f((float)fog_b, p->rb * 0.85f, fog);
+
+    int count = twin ? 2 : 1;
+    for (int k = 0; k < count; k++) {
+        int sx = twin ? (cx + (k == 0 ? -span : span)) : cx;
+        int sh = (twin && k == 1) ? ((spire_h * 3) / 4) : spire_h;
+        if (sh < 2) sh = 2;
+        for (int my = 1; my <= sh; my++) {
+            put_px(sx, top_y - my, mr, mg, mb);
+        }
+        blend_add(sx, top_y - sh - 1,
+                  (int)(p->ar * 0.55f * fog),
+                  (int)(p->ag * 0.55f * fog),
+                  (int)(p->ab * 0.55f * fog));
+    }
+}
+
+/* Assemble a multi-part building from parametric kitbashing rules */
+static void draw_kitbash_building(int sx, int sy, float px_per_u, int side,
+                                  int tier, int zone, int biome_id,
+                                  float fog, int fog_r, int fog_g, int fog_b,
+                                  const ArchPalette *pal, uint32_t seed) {
+    uint32_t h0 = hash_u32(seed);
+    int facade = (int)((h0 >> 2) & 3u);
+    int archetype = (int)((h0 >> 4) % 5u);
+
+    /* Calibrate architectural silhouette to biome and district zone */
+    if (zone == 1 && (h0 & 1u)) archetype = 3;         /* Civic campus favors domes/terraces */
+    if (zone == 2 && archetype == 3) archetype = 1;    /* Industrial favors tapered monoliths */
+    if (biome_id == 1 && tier == 0) archetype = 3;     /* Coastal frontage favors terraced pavilions */
+    if (biome_id == 2 && archetype == 4) archetype = 1;/* Alpine favors A-frames & relay domes */
+
+    /* World-space width and height scaled by tier and district */
+    float w_u, h_u;
+    if (tier == 0) {
+        /* Street-front podium / transit hub / mid-rise */
+        w_u = 0.44f + hash_f(seed + 2u) * 0.28f;
+        h_u = (zone == 0 ? 0.72f : 0.52f) + hash_f(seed + 3u) * 0.55f;
+    } else if (tier == 1) {
+        /* Mid-block hero architecture */
+        w_u = 0.50f + hash_f(seed + 2u) * 0.34f;
+        h_u = (zone == 1 ? 1.15f : 1.55f) + hash_f(seed + 3u) * 1.25f;
+    } else {
+        /* Deep-background megastructure / arcology */
+        w_u = 0.78f + hash_f(seed + 2u) * 0.52f;
+        h_u = (zone == 1 ? 2.05f : 2.65f) + hash_f(seed + 3u) * 1.95f;
+    }
+
+    if (biome_id == 1) h_u *= 0.82f; /* Keep Sunset Coast open & sunlit */
+
+    int hw = (int)(w_u * px_per_u);
+    int bh = (int)(h_u * px_per_u);
+    if (hw < 1) hw = 1;
+    if (bh < 3) return;
+
+    draw_contact_ao(sx, sy, hw, fog);
+
+    if (archetype == 0) {
+        /* Stepped skyscraper with setback crown and optional twin spire */
+        int slant = ((h0 >> 8) & 3u) == 0u ? side : 0;
+        int floors = tier == 0 ? 4 : (tier == 1 ? 7 : 10);
+        draw_prism(sx, sy, hw, hw, bh, side, fog, fog_r, fog_g, fog_b,
+                   pal, seed, facade, floors, slant);
+        if (bh >= 10 && hw >= 3) {
+            int ch = bh / 4;
+            int cw = (hw * 3) / 5;
+            draw_prism(sx, sy - bh, cw, cw, ch, side, fog, fog_r, fog_g, fog_b,
+                       pal, seed + 5u, 3, 3, 0);
+            if (tier >= 1 && ((h0 >> 10) & 1u)) {
+                draw_spire(sx, sy - bh - ch, ch / 2 + 2, fog, fog_r, fog_g, fog_b,
+                           pal, (cw >= 3 && ((h0 >> 11) & 1u)), cw / 2);
+            }
+        }
+    } else if (archetype == 1) {
+        /* Tapered arcology / Alpine A-frame with narrow upper deck */
+        int top_hw = (hw * (biome_id == 2 ? 45 : 60)) / 100;
+        if (top_hw < 1) top_hw = 1;
+        int floors = tier == 0 ? 4 : (tier == 1 ? 7 : 9);
+        draw_prism(sx, sy, hw, top_hw, bh, side, fog, fog_r, fog_g, fog_b,
+                   pal, seed, facade, floors, 0);
+        if (bh >= 12 && top_hw >= 2) {
+            int ch = bh / 6;
+            draw_prism(sx, sy - bh, top_hw, top_hw, ch, side, fog, fog_r, fog_g, fog_b,
+                       pal, seed + 6u, 3, 2, 0);
+            draw_spire(sx, sy - bh - ch, ch + 2, fog, fog_r, fog_g, fog_b,
+                       pal, 0, 0);
+        }
+    } else if (archetype == 2) {
+        /* Cantilevered neo-brutalist tower (narrower shaft supporting wider upper mass) */
+        int shaft_h = (bh * 3) / 5;
+        int shaft_w = (hw * 2) / 3;
+        if (shaft_w < 1) shaft_w = 1;
+        draw_prism(sx, sy, shaft_w, shaft_w, shaft_h, side, fog, fog_r, fog_g, fog_b,
+                   pal, seed, 1, 5, 0);
+        int head_h = bh - shaft_h;
+        int head_top = (hw * 9) / 10;
+        if (head_top < shaft_w) head_top = shaft_w;
+        draw_prism(sx, sy - shaft_h, shaft_w, head_top, head_h, side, fog, fog_r, fog_g, fog_b,
+                   pal, seed + 7u, 0, 4, side);
+        if (tier >= 1 && head_h >= 6) {
+            draw_spire(sx, sy - bh, bh / 7, fog, fog_r, fog_g, fog_b, pal, 0, 0);
+        }
+    } else if (archetype == 3) {
+        /* Terraced civic/coastal pavilion crowned with a geodesic bio-dome */
+        int pod_h = (bh * 3) / 5;
+        if (pod_h < 3) pod_h = 3;
+        draw_prism(sx, sy, hw, (hw * 9) / 10, pod_h, side, fog, fog_r, fog_g, fog_b,
+                   pal, seed, 0, 4, 0);
+        int rx = (hw * 7) / 10;
+        int ry = bh - pod_h;
+        if (ry > rx + 2) ry = rx + 2;
+        if (rx >= 2 && ry >= 2) {
+            draw_dome(sx, sy - pod_h, rx, ry, side, fog, fog_r, fog_g, fog_b, pal);
+        }
+    } else {
+        /* Twin-shaft complex rising from a shared urban podium */
+        int pod_h = bh / 3;
+        if (pod_h < 3) pod_h = 3;
+        draw_prism(sx, sy, hw, hw, pod_h, side, fog, fog_r, fog_g, fog_b,
+                   pal, seed, 0, 3, 0);
+        if (hw >= 3) {
+            int tw = (hw * 3) / 8;
+            if (tw < 1) tw = 1;
+            int off = hw - tw;
+            int h_a = bh - pod_h;
+            int h_b = (h_a * 4) / 5;
+            draw_prism(sx - off, sy - pod_h, tw, tw, h_a, side, fog, fog_r, fog_g, fog_b,
+                       pal, seed + 11u, facade, 6, 0);
+            draw_prism(sx + off, sy - pod_h, tw, tw, h_b, side, fog, fog_r, fog_g, fog_b,
+                       pal, seed + 13u, facade, 5, 0);
+            if (tier >= 1 && h_a >= 10) {
+                draw_spire(sx - off, sy - pod_h - h_a, h_a / 5, fog, fog_r, fog_g, fog_b,
+                           pal, 0, 0);
+            }
+        }
+    }
+}
+
+static void draw_urban_blocks(const FrameCtx *c) {
+    static const ArchPalette PAL_VALLEY = {
+        11.0f, 22.0f, 44.0f,   /* front */
+        19.0f, 38.0f, 68.0f,   /* side */
+        58.0f, 152.0f, 198.0f, /* rim */
+        72.0f, 218.0f, 248.0f, /* primary window (cyan) */
+        235.0f, 182.0f, 112.0f,/* secondary accent (warm amber) */
+        0
+    };
+    static const ArchPalette PAL_COAST = {
+        24.0f, 16.0f, 38.0f,   /* front */
+        42.0f, 24.0f, 50.0f,   /* side */
+        155.0f, 76.0f, 94.0f,  /* rim */
+        248.0f, 162.0f, 96.0f, /* primary window (sunset amber) */
+        245.0f, 108.0f, 148.0f,/* secondary accent (coral-magenta) */
+        0
+    };
+    static const ArchPalette PAL_ALPINE = {
+        16.0f, 32.0f, 54.0f,   /* front */
+        28.0f, 52.0f, 78.0f,   /* side */
+        96.0f, 174.0f, 208.0f, /* rim */
+        108.0f, 238.0f, 222.0f,/* primary window (aurora mint-cyan) */
+        175.0f, 228.0f, 255.0f,/* secondary accent (ice blue) */
+        1
+    };
+
+    const float spacing = 2.45f;
+    float travel = c->t * TRAVEL_SPEED;
+    int base_row = floor_i(travel / spacing);
+    float depth_k = 26.0f * c->cam_scale;
+    float x_k = 0.91575f / c->cam_scale;
+
+    for (int i = NUM_BLOCK_ROWS - 1; i >= 0; i--) {
+        int row_id = base_row + i;
+
+        /* Skip initial rows so city blocks emerge smoothly from horizon fog after intro */
+        if (row_id < 7) continue;
+
+        float z = (float)row_id * spacing - travel + 0.55f;
+        if (z < 0.34f) continue;
+
+        float dy = depth_k / z;
+        int sy = c->horizon + (int)dy;
+        if (sy <= c->horizon + 1 || sy >= c->h + 44) continue;
+
+        float norm_y = clamp_f(dy / c->ground_h, 0.0f, 1.0f);
+        float road_cx = road_center_x(c, 1.0f - norm_y);
+        float px_per_u = dy * x_k;
+        float fog = depth_fog(z * c->w_scale);
+        if (fog < 0.025f) continue;
+
+        /* Lock biome and urban district at row birth time (zero morphing or sinking) */
+        float row_t = (float)row_id * (spacing / TRAVEL_SPEED);
+        float rv, rc, ra;
+        get_biomes(row_t, &rv, &rc, &ra);
+
+        int biome_id = (rc > 0.50f) ? 1 : ((ra > 0.50f) ? 2 : 0);
+        const ArchPalette *pal = (biome_id == 1) ? &PAL_COAST
+                               : (biome_id == 2 ? &PAL_ALPINE : &PAL_VALLEY);
+
+        int district_id = floor_i((float)row_id / 6.0f);
+
+        for (int side = -1; side <= 1; side += 2) {
+            /* Keep ocean side open on Sunset Coast for uninterrupted sun reflection */
+            if (side > 0 && rc > 0.30f) continue;
+
+            uint32_t dist_h = hash_u32((uint32_t)(district_id * 97 + (side < 0 ? 13 : 29)));
+            int zone = (int)(dist_h % 3u); /* 0=Downtown, 1=Civic Campus, 2=Industrial */
+
+            /* Draw outer-to-inner (tier 2 -> tier 1 -> tier 0) for true occlusion */
+            for (int tier = 2; tier >= 0; tier--) {
+                uint32_t seed = (uint32_t)(row_id * 29 + tier * 7 + (side < 0 ? 3 : 17));
+                uint32_t h0 = hash_u32(seed);
+
+                /* Urbanistic occupancy per zone and tier */
+                uint32_t occ = h0 & 7u;
+                if (tier == 0) {
+                    if (zone == 1 && occ < 3u) continue;
+                    if (zone != 1 && occ < 2u) continue;
+                } else if (tier == 1) {
+                    if (zone == 0 && occ == 0u) continue;
+                    if (zone != 0 && occ < 2u) continue;
+                } else {
+                    if (zone == 1 && occ < 3u) continue;
+                    if (zone != 1 && occ < 2u) continue;
+                }
+
+                float lat_min = (tier == 0) ? 1.85f : (tier == 1 ? 3.05f : 4.85f);
+                float lat_rng = (tier == 0) ? 0.38f : (tier == 1 ? 0.85f : 1.85f);
+                float lateral = lat_min + hash_f(seed + 1u) * lat_rng;
+
+                int sx = (int)(road_cx + (float)side * lateral * px_per_u);
+
+                /* Aerial perspective: deeper lateral tiers blend slightly more into horizon fog */
+                float tier_fog = fog * (tier == 2 ? 0.74f : (tier == 1 ? 0.89f : 1.0f));
+
+                draw_kitbash_building(sx, sy, px_per_u, side, tier, zone, biome_id,
+                                      tier_fog, c->fog_r, c->fog_g, c->fog_b, pal, seed);
+            }
+        }
+    }
+}
+
 /* --- Gentle drifting alpine snow (Alpine biome) --- */
 
 static void draw_snow(const FrameCtx *c) {
@@ -1008,6 +1496,10 @@ static void init_frame_ctx(float t, float s, FrameCtx *c) {
     c->curve       = c->world_vis * (fast_sin(t * 0.24f) * 1.0f + fast_sin(t * 0.11f + 1.1f) * 0.55f);
     c->curve_drift = c->world_vis * (fast_sin(t * 0.11f) * 2.4f + c->steer * 0.45f);
     c->sun_x       = (float)fb_w * 0.7375f - c->curve_drift * 5.0f * c->w_scale;
+
+    c->fog_r = (int)biome_mix(c, 8.0f,  54.0f, 14.0f);
+    c->fog_g = (int)biome_mix(c, 46.0f, 34.0f, 52.0f);
+    c->fog_b = (int)biome_mix(c, 76.0f, 68.0f, 86.0f);
 }
 
 static void render_journey(float t, float s) {
@@ -1022,6 +1514,7 @@ static void render_journey(float t, float s) {
     draw_mountains(&ctx);
     draw_birds(&ctx);
     draw_ground(&ctx);
+    draw_urban_blocks(&ctx);
     draw_snow(&ctx);
     draw_vehicle(&ctx);
 }
