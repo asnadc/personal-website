@@ -20,11 +20,11 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 ### Software Rasterizer & Simulation (`demo.c`)
 All visuals, viewport sizing, timing, and steering physics are computed in C into a static RGBA framebuffer (`uint32_t fb[MAX_PIXELS]`) through a modular per-frame pipeline (`FrameCtx`), avoiding GPU driver inconsistencies while maintaining an authentic retro-demoscene aesthetic.
 * **Continuous Multi-Biome Journey:** A smooth 45-second loop without hard cuts or harsh flashing, morphing seamlessly across three landscapes:
-  * **Twilight Valley:** Amiga metallic Copperbars, 3D starfield, curving perspective road, parallax mountains, procedural pine trees, and gliding birds.
-  * **Sunset Coast:** Glowing retro sunset disk, shimmering ocean with sun reflection and shoreline foam on the right, and arched coastal palm trees on the left.
-  * **Aurora Alpine:** Flowing Aurora Borealis curtains, snow-capped peaks, frosted pines, and gentle drifting snowfall.
+  * **Twilight Valley:** Amiga metallic Copperbars, 3D starfield, curving perspective road, parallax mountains, and gliding birds.
+  * **Sunset Coast:** Sliced retro sunset disk with atmospheric horizon glare, sandy shore on the left, and shimmering ocean with sun reflection and shoreline foam on the right.
+  * **Aurora Alpine:** Flowing Aurora Borealis curtains, snow-capped peaks, and gentle drifting snowfall.
 * **Atmosphere & Craft:** Rear third-person hover-glider with banking tilt, ground shadow, twin ion thrusters, and aerodynamic wingtip contrails, paired with two-layer stratified parallax clouds, occasional shooting stars, 4×4 Bayer ordered dithering, and subtle scanlines.
-* **Adaptive Aspect Framing:** Renders at `320×180` on 16:9+ widescreen displays and dynamically adapts the logical framebuffer dimensions on narrower or portrait viewports with isotropic perspective scaling, preserving natural road, tree, horizon, and hover-glider proportions without cropping or distortion.
+* **Adaptive Aspect Framing:** Renders at `320×180` on 16:9+ widescreen displays and dynamically adapts the logical framebuffer dimensions on narrower or portrait viewports with isotropic perspective scaling, preserving natural road, horizon, and hover-glider proportions without cropping or distortion.
 * **Interactive Physics:** Handles relative horizontal drag steering (mouse click-and-drag on desktop or touch drag on mobile) and gradual `ArrowLeft`/`ArrowRight` keyboard steering directly in WebAssembly, automatically recentering on release.
 * **Deterministic Math & CPU Efficiency:** Custom O(1) trigonometric approximations, freestanding square root, and integer hashing with no external math library, paired with hoisted loop invariants, bounded vertical spans, and overdraw-free mountain rendering.
 
