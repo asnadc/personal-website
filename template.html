@@ -60,8 +60,6 @@
         -moz-osx-font-smoothing: grayscale;
         overflow: hidden;
         touch-action: none;
-        user-select: none;
-        -webkit-user-select: none;
       }
 
       #screen {
@@ -263,15 +261,17 @@
 
           syncSize();
           addEventListener("resize", syncSize, { passive: true });
-          addEventListener(
-            "pointerdown",
-            (e) => {
-              if (e.pointerType === "mouse" && e.button !== 0) return;
-              if (e.target && e.target.closest && e.target.closest("a")) return;
-              on_ptr(0, e.pointerId, e.clientX, innerWidth);
-            },
-            { passive: true },
-          );
+          addEventListener("pointerdown", (e) => {
+            if (e.pointerType === "mouse" && e.button !== 0) return;
+            if (
+              e.target &&
+              e.target.closest &&
+              e.target.closest(e.pointerType === "mouse" ? "main" : "a")
+            )
+              return;
+            if (e.pointerType === "mouse") e.preventDefault();
+            on_ptr(0, e.pointerId, e.clientX, innerWidth);
+          });
           addEventListener(
             "pointermove",
             (e) => {
