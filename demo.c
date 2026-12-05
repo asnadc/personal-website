@@ -100,6 +100,17 @@ typedef struct {
     int snow_cap;
 } ArchPalette;
 
+/* Precomputed urban slot per lateral tier (enables clean skybridge linking) */
+typedef struct {
+    int present;
+    int sx;
+    int hw;
+    int bh;
+    int archetype;
+    float fog;
+    uint32_t seed;
+} TierSlot;
+
 /* --- Freestanding math utilities (zero libm) --- */
 
 static int floor_i(float x) {
@@ -928,6 +939,11 @@ static void draw_prism(int cx, int base_y, int bot_hw, int top_hw, int height,
     int slant_h = (roof_slant != 0 && height >= 8 && top_hw >= 3) ? (height / 5) : 0;
     if (slant_h > 6) slant_h = 6;
 
+    /* Calm vertical accent band on the road-facing side of select tall buildings */
+    int has_side_band = (height >= 18 && max_hw >= 5 && ((seed >> 13) & 3u) == 0u);
+    int sb_y0 = slant_h + height / 6;
+    int sb_y1 = (height * 5) / 6;
+
     int y_start = y0 < 0 ? 0 : y0;
     int y_end   = base_y >= fb_h ? (fb_h - 1) : base_y;
 
@@ -968,6 +984,12 @@ static void draw_prism(int cx, int base_y, int bot_hw, int top_hw, int height,
         /* Vertical bevel highlight on the road-facing corner */
         if (cur_w >= 5) {
             put_px(split_x, y, r_r, r_g, r_b);
+        }
+
+        /* Vertical luminous trim inset on the road-facing side face */
+        if (has_side_band && side_w >= 2 && dy >= sb_y0 && dy <= sb_y1) {
+            int bx = (side < 0) ? (split_x + 1 + side_w / 2) : (split_x - 1 - side_w / 2);
+            put_px(bx, y, w_r, w_g, w_b);
         }
 
         /* Style 1: Vertical luminous fins running cleanly along the facade */
@@ -1088,72 +1110,124 @@ static void draw_dome(int cx, int base_y, int rx, int ry, int side,
     }
 }
 
-/* Slender summit mast(s) with calm steady aviation beacon */
-static void draw_spire(int cx, int top_y, int spire_h, float fog,
+/* Enclosed elevated skybridge connecting two same-row buildings */
+static void draw_skybridge(int x_a, int x_b, int y_mid, int bridge_h,
+                           float fog, int fog_r, int fog_g, int fog_b,
+                           const ArchPalette *p) {
+    if (x_a > x_b) { int tmp = x_a; x_a = x_b; x_b = tmp; }
+    int span = x_b - x_a;
+    if (span < 4 || bridge_h < 2) return;
+    if (x_b < 0 || x_a >= fb_w) return;
+
+    int y_top = y_mid - bridge_h / 2;
+    int y_bot = y_top + bridge_h - 1;
+    if (y_bot < 0 || y_top >= fb_h) return;
+
+    int top_r = (int)lerp_f((float)fog_r, p->snow_cap ? 185.0f : p->rr, fog);
+    int top_g = (int)lerp_f((float)fog_g, p->snow_cap ? 222.0f : p->rg, fog);
+    int top_b = (int)lerp_f((float)fog_b, p->snow_cap ? 242.0f : p->rb, fog);
+
+    int hull_r = (int)lerp_f((float)fog_r, p->fr * 0.85f, fog);
+    int hull_g = (int)lerp_f((float)fog_g, p->fg * 0.85f, fog);
+    int hull_b = (int)lerp_f((float)fog_b, p->fb_c * 0.85f, fog);
+
+    int gls_r = (int)lerp_f((float)fog_r, lerp_f(p->sr, p->wr, 0.78f), fog);
+    int gls_g = (int)lerp_f((float)fog_g, lerp_f(p->sg, p->wg, 0.78f), fog);
+    int gls_b = (int)lerp_f((float)fog_b, lerp_f(p->sb_c, p->wb, 0.78f), fog);
+
+    draw_hline(x_a, x_b, y_top, top_r, top_g, top_b);
+    if (y_bot > y_top) {
+        draw_hline(x_a, x_b, y_bot, hull_r, hull_g, hull_b);
+    }
+
+    /* Enclosed glass transit corridor with bridge-local structural ribs */
+    int rib_count = span >= 20 ? 5 : (span >= 10 ? 3 : 2);
+    for (int y = y_top + 1; y < y_bot; y++) {
+        draw_hline(x_a, x_b, y, gls_r, gls_g, gls_b);
+        for (int r = 1; r < rib_count; r++) {
+            int rx = x_a + (r * span) / rib_count;
+            put_px(rx, y, hull_r, hull_g, hull_b);
+        }
+    }
+
+    /* Subtle drop shadow underneath the bridge deck */
+    if (y_bot + 1 < fb_h) {
+        int sx0 = x_a < 0 ? 0 : x_a;
+        int sx1 = x_b >= fb_w ? (fb_w - 1) : x_b;
+        float sa = 0.22f * fog;
+        for (int x = sx0; x <= sx1; x++) {
+            blend_alpha(x, y_bot + 1, 0, 4, 12, sa);
+        }
+    }
+}
+
+/* Rooftop tech crowns: spires, twin masts, or elevated helipad deck */
+static void draw_crown(int cx, int top_y, int hw, int spire_h, float fog,
                        int fog_r, int fog_g, int fog_b,
-                       const ArchPalette *p, int twin, int span) {
+                       const ArchPalette *p, uint32_t seed) {
     if (spire_h < 2) return;
     int mr = (int)lerp_f((float)fog_r, p->rr * 0.85f, fog);
     int mg = (int)lerp_f((float)fog_g, p->rg * 0.85f, fog);
     int mb = (int)lerp_f((float)fog_b, p->rb * 0.85f, fog);
 
-    int count = twin ? 2 : 1;
-    for (int k = 0; k < count; k++) {
-        int sx = twin ? (cx + (k == 0 ? -span : span)) : cx;
-        int sh = (twin && k == 1) ? ((spire_h * 3) / 4) : spire_h;
-        if (sh < 2) sh = 2;
-        for (int my = 1; my <= sh; my++) {
-            put_px(sx, top_y - my, mr, mg, mb);
+    int kind = (int)((seed >> 11) & 3u);
+    if (kind == 0 && hw >= 3) {
+        /* Twin asymmetric relay masts */
+        int span = hw / 2;
+        for (int k = 0; k < 2; k++) {
+            int sx = cx + (k == 0 ? -span : span);
+            int sh = (k == 1) ? ((spire_h * 3) / 4) : spire_h;
+            if (sh < 2) sh = 2;
+            for (int my = 1; my <= sh; my++) put_px(sx, top_y - my, mr, mg, mb);
+            blend_add(sx, top_y - sh - 1,
+                      (int)(p->ar * 0.55f * fog),
+                      (int)(p->ag * 0.55f * fog),
+                      (int)(p->ab * 0.55f * fog));
         }
-        blend_add(sx, top_y - sh - 1,
+    } else if (kind == 1 && hw >= 3) {
+        /* Elevated helipad / beacon deck with twin corner lights */
+        int dw = hw > 6 ? 5 : (hw - 1);
+        draw_hline(cx - dw, cx + dw, top_y - 1, mr, mg, mb);
+        blend_add(cx - dw, top_y - 2,
+                  (int)(p->wr * 0.50f * fog),
+                  (int)(p->wg * 0.50f * fog),
+                  (int)(p->wb * 0.50f * fog));
+        blend_add(cx + dw, top_y - 2,
+                  (int)(p->wr * 0.50f * fog),
+                  (int)(p->wg * 0.50f * fog),
+                  (int)(p->wb * 0.50f * fog));
+    } else {
+        /* Single slender comms spire with cross-bar and steady summit beacon */
+        for (int my = 1; my <= spire_h; my++) put_px(cx, top_y - my, mr, mg, mb);
+        if (spire_h >= 5) {
+            int cy = top_y - (spire_h * 2) / 3;
+            draw_hline(cx - 1, cx + 1, cy, mr, mg, mb);
+        }
+        blend_add(cx, top_y - spire_h - 1,
                   (int)(p->ar * 0.55f * fog),
                   (int)(p->ag * 0.55f * fog),
                   (int)(p->ab * 0.55f * fog));
     }
 }
 
-/* Assemble a multi-part building from parametric kitbashing rules */
-static void draw_kitbash_building(int sx, int sy, float px_per_u, int side,
-                                  int tier, int zone, int biome_id,
-                                  float fog, int fog_r, int fog_g, int fog_b,
-                                  const ArchPalette *pal, uint32_t seed) {
+/* Assemble a multi-part building from precomputed slot geometry */
+static void draw_kitbash_building(const TierSlot *sl, int sy, int side,
+                                  int tier, int biome_id,
+                                  int fog_r, int fog_g, int fog_b,
+                                  const ArchPalette *pal) {
+    int sx = sl->sx;
+    int hw = sl->hw;
+    int bh = sl->bh;
+    float fog = sl->fog;
+    uint32_t seed = sl->seed;
     uint32_t h0 = hash_u32(seed);
     int facade = (int)((h0 >> 2) & 3u);
-    int archetype = (int)((h0 >> 4) % 5u);
-
-    /* Calibrate architectural silhouette to biome and district zone */
-    if (zone == 1 && (h0 & 1u)) archetype = 3;         /* Civic campus favors domes/terraces */
-    if (zone == 2 && archetype == 3) archetype = 1;    /* Industrial favors tapered monoliths */
-    if (biome_id == 1 && tier == 0) archetype = 3;     /* Coastal frontage favors terraced pavilions */
-    if (biome_id == 2 && archetype == 4) archetype = 1;/* Alpine favors A-frames & relay domes */
-
-    /* World-space width and height scaled by tier and district */
-    float w_u, h_u;
-    if (tier == 0) {
-        /* Street-front podium / transit hub / mid-rise */
-        w_u = 0.44f + hash_f(seed + 2u) * 0.28f;
-        h_u = (zone == 0 ? 0.72f : 0.52f) + hash_f(seed + 3u) * 0.55f;
-    } else if (tier == 1) {
-        /* Mid-block hero architecture */
-        w_u = 0.50f + hash_f(seed + 2u) * 0.34f;
-        h_u = (zone == 1 ? 1.15f : 1.55f) + hash_f(seed + 3u) * 1.25f;
-    } else {
-        /* Deep-background megastructure / arcology */
-        w_u = 0.78f + hash_f(seed + 2u) * 0.52f;
-        h_u = (zone == 1 ? 2.05f : 2.65f) + hash_f(seed + 3u) * 1.95f;
-    }
-
-    if (biome_id == 1) h_u *= 0.82f; /* Keep Sunset Coast open & sunlit */
-
-    int hw = (int)(w_u * px_per_u);
-    int bh = (int)(h_u * px_per_u);
-    if (hw < 1) hw = 1;
-    if (bh < 3) return;
+    int archetype = sl->archetype;
 
     draw_contact_ao(sx, sy, hw, fog);
 
     if (archetype == 0) {
-        /* Stepped skyscraper with setback crown and optional twin spire */
+        /* Stepped skyscraper with setback crown and rooftop tech */
         int slant = ((h0 >> 8) & 3u) == 0u ? side : 0;
         int floors = tier == 0 ? 4 : (tier == 1 ? 7 : 10);
         draw_prism(sx, sy, hw, hw, bh, side, fog, fog_r, fog_g, fog_b,
@@ -1164,8 +1238,8 @@ static void draw_kitbash_building(int sx, int sy, float px_per_u, int side,
             draw_prism(sx, sy - bh, cw, cw, ch, side, fog, fog_r, fog_g, fog_b,
                        pal, seed + 5u, 3, 3, 0);
             if (tier >= 1 && ((h0 >> 10) & 1u)) {
-                draw_spire(sx, sy - bh - ch, ch / 2 + 2, fog, fog_r, fog_g, fog_b,
-                           pal, (cw >= 3 && ((h0 >> 11) & 1u)), cw / 2);
+                draw_crown(sx, sy - bh - ch, cw, ch / 2 + 2, fog, fog_r, fog_g, fog_b,
+                           pal, seed);
             }
         }
     } else if (archetype == 1) {
@@ -1179,8 +1253,8 @@ static void draw_kitbash_building(int sx, int sy, float px_per_u, int side,
             int ch = bh / 6;
             draw_prism(sx, sy - bh, top_hw, top_hw, ch, side, fog, fog_r, fog_g, fog_b,
                        pal, seed + 6u, 3, 2, 0);
-            draw_spire(sx, sy - bh - ch, ch + 2, fog, fog_r, fog_g, fog_b,
-                       pal, 0, 0);
+            draw_crown(sx, sy - bh - ch, top_hw, ch + 2, fog, fog_r, fog_g, fog_b,
+                       pal, seed + 3u);
         }
     } else if (archetype == 2) {
         /* Cantilevered neo-brutalist tower (narrower shaft supporting wider upper mass) */
@@ -1195,7 +1269,8 @@ static void draw_kitbash_building(int sx, int sy, float px_per_u, int side,
         draw_prism(sx, sy - shaft_h, shaft_w, head_top, head_h, side, fog, fog_r, fog_g, fog_b,
                    pal, seed + 7u, 0, 4, side);
         if (tier >= 1 && head_h >= 6) {
-            draw_spire(sx, sy - bh, bh / 7, fog, fog_r, fog_g, fog_b, pal, 0, 0);
+            draw_crown(sx, sy - bh, head_top, bh / 7 + 1, fog, fog_r, fog_g, fog_b,
+                       pal, seed + 19u);
         }
     } else if (archetype == 3) {
         /* Terraced civic/coastal pavilion crowned with a geodesic bio-dome */
@@ -1210,7 +1285,7 @@ static void draw_kitbash_building(int sx, int sy, float px_per_u, int side,
             draw_dome(sx, sy - pod_h, rx, ry, side, fog, fog_r, fog_g, fog_b, pal);
         }
     } else {
-        /* Twin-shaft complex rising from a shared urban podium */
+        /* Twin-shaft complex rising from a shared podium, linked by an internal skybridge */
         int pod_h = bh / 3;
         if (pod_h < 3) pod_h = 3;
         draw_prism(sx, sy, hw, hw, pod_h, side, fog, fog_r, fog_g, fog_b,
@@ -1225,9 +1300,17 @@ static void draw_kitbash_building(int sx, int sy, float px_per_u, int side,
                        pal, seed + 11u, facade, 6, 0);
             draw_prism(sx + off, sy - pod_h, tw, tw, h_b, side, fog, fog_r, fog_g, fog_b,
                        pal, seed + 13u, facade, 5, 0);
+            if (h_b >= 8 && off >= 3) {
+                int br_h = h_b / 8;
+                if (br_h < 2) br_h = 2;
+                if (br_h > 4) br_h = 4;
+                int br_y = sy - pod_h - (h_b * 3) / 5;
+                draw_skybridge(sx - off + tw, sx + off - tw, br_y, br_h,
+                               fog, fog_r, fog_g, fog_b, pal);
+            }
             if (tier >= 1 && h_a >= 10) {
-                draw_spire(sx - off, sy - pod_h - h_a, h_a / 5, fog, fog_r, fog_g, fog_b,
-                           pal, 0, 0);
+                draw_crown(sx - off, sy - pod_h - h_a, tw, h_a / 5, fog, fog_r, fog_g, fog_b,
+                           pal, seed + 23u);
             }
         }
     }
@@ -1294,6 +1377,8 @@ static void draw_urban_blocks(const FrameCtx *c) {
                                : (biome_id == 2 ? &PAL_ALPINE : &PAL_VALLEY);
 
         int district_id = floor_i((float)row_id / 6.0f);
+        int br_h = (int)(0.16f * px_per_u);
+        if (br_h > 5) br_h = 5;
 
         for (int side = -1; side <= 1; side += 2) {
             /* Keep ocean side open on Sunset Coast for uninterrupted sun reflection */
@@ -1302,13 +1387,15 @@ static void draw_urban_blocks(const FrameCtx *c) {
             uint32_t dist_h = hash_u32((uint32_t)(district_id * 97 + (side < 0 ? 13 : 29)));
             int zone = (int)(dist_h % 3u); /* 0=Downtown, 1=Civic Campus, 2=Industrial */
 
-            /* Draw outer-to-inner (tier 2 -> tier 1 -> tier 0) for true occlusion */
-            for (int tier = 2; tier >= 0; tier--) {
+            /* Precompute the 3 lateral tiers so inter-building skybridges align cleanly */
+            TierSlot slots[3];
+            for (int tier = 0; tier < 3; tier++) {
+                slots[tier].present = 0;
+
                 uint32_t seed = (uint32_t)(row_id * 29 + tier * 7 + (side < 0 ? 3 : 17));
                 uint32_t h0 = hash_u32(seed);
-
-                /* Urbanistic occupancy per zone and tier */
                 uint32_t occ = h0 & 7u;
+
                 if (tier == 0) {
                     if (zone == 1 && occ < 3u) continue;
                     if (zone != 1 && occ < 2u) continue;
@@ -1320,17 +1407,69 @@ static void draw_urban_blocks(const FrameCtx *c) {
                     if (zone != 1 && occ < 2u) continue;
                 }
 
+                int archetype = (int)((h0 >> 4) % 5u);
+                if (zone == 1 && (h0 & 1u)) archetype = 3;
+                if (zone == 2 && archetype == 3) archetype = 1;
+                if (biome_id == 1 && tier == 0) archetype = 3;
+                if (biome_id == 2 && archetype == 4) archetype = 1;
+
+                float w_u, h_u;
+                if (tier == 0) {
+                    w_u = 0.44f + hash_f(seed + 2u) * 0.28f;
+                    h_u = (zone == 0 ? 0.72f : 0.52f) + hash_f(seed + 3u) * 0.55f;
+                } else if (tier == 1) {
+                    w_u = 0.50f + hash_f(seed + 2u) * 0.34f;
+                    h_u = (zone == 1 ? 1.15f : 1.55f) + hash_f(seed + 3u) * 1.25f;
+                } else {
+                    w_u = 0.78f + hash_f(seed + 2u) * 0.52f;
+                    h_u = (zone == 1 ? 2.05f : 2.65f) + hash_f(seed + 3u) * 1.95f;
+                }
+                if (biome_id == 1) h_u *= 0.82f;
+
+                int hw = (int)(w_u * px_per_u);
+                int bh = (int)(h_u * px_per_u);
+                if (hw < 1) hw = 1;
+                if (bh < 3) continue;
+
                 float lat_min = (tier == 0) ? 1.85f : (tier == 1 ? 3.05f : 4.85f);
                 float lat_rng = (tier == 0) ? 0.38f : (tier == 1 ? 0.85f : 1.85f);
                 float lateral = lat_min + hash_f(seed + 1u) * lat_rng;
 
-                int sx = (int)(road_cx + (float)side * lateral * px_per_u);
+                slots[tier].present   = 1;
+                slots[tier].sx        = (int)(road_cx + (float)side * lateral * px_per_u);
+                slots[tier].hw        = hw;
+                slots[tier].bh        = bh;
+                slots[tier].archetype = archetype;
+                slots[tier].fog       = fog * (tier == 2 ? 0.74f : (tier == 1 ? 0.89f : 1.0f));
+                slots[tier].seed      = seed;
+            }
 
-                /* Aerial perspective: deeper lateral tiers blend slightly more into horizon fog */
-                float tier_fog = fog * (tier == 2 ? 0.74f : (tier == 1 ? 0.89f : 1.0f));
+            /* Draw outer-to-inner (tier 2 -> bridge -> tier 1 -> bridge -> tier 0) */
+            for (int tier = 2; tier >= 0; tier--) {
+                if (slots[tier].present) {
+                    draw_kitbash_building(&slots[tier], sy, side, tier, biome_id,
+                                          c->fog_r, c->fog_g, c->fog_b, pal);
+                }
 
-                draw_kitbash_building(sx, sy, px_per_u, side, tier, zone, biome_id,
-                                      tier_fog, c->fog_r, c->fog_g, c->fog_b, pal, seed);
+                /* Inter-tier elevated skybridge linking outer building to inner building */
+                if (tier > 0 && br_h >= 2 && slots[tier].present && slots[tier - 1].present) {
+                    uint32_t bh_hash = hash_u32(slots[tier].seed ^ 0x51a7u);
+                    int want_bridge = (tier == 2)
+                        ? ((zone == 0 || biome_id == 2) && (bh_hash & 3u) == 0u)
+                        : ((zone != 1 || biome_id == 2) && (bh_hash & 1u) == 0u);
+                    if (want_bridge) {
+                        int min_h = slots[tier].bh < slots[tier - 1].bh
+                                  ? slots[tier].bh : slots[tier - 1].bh;
+                        if (min_h >= 10) {
+                            int y_br = sy - (min_h * 58) / 100;
+                            int xa = slots[tier].sx - side * (slots[tier].hw / 4);
+                            int xb = slots[tier - 1].sx;
+                            float br_fog = 0.5f * (slots[tier].fog + slots[tier - 1].fog);
+                            draw_skybridge(xa, xb, y_br, br_h, br_fog,
+                                           c->fog_r, c->fog_g, c->fog_b, pal);
+                        }
+                    }
+                }
             }
         }
     }
