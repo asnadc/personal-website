@@ -432,11 +432,6 @@ static void draw_sunset_sun(const FrameCtx *c) {
         if (y < 0 || y > c->horizon) continue;
         int dy = y - sun_y;
 
-        if (dy > 4) {
-            int slice = dy % 4;
-            if (slice == 0 || (dy > 11 && slice == 1)) continue;
-        }
-
         float ny = clamp_f((float)(y - (sun_y - rad)) / (float)(rad * 2), 0.0f, 1.0f);
         int sr = (int)lerp_f(255.0f, 235.0f, ny);
         int sg = (int)lerp_f(215.0f, 88.0f, ny);
