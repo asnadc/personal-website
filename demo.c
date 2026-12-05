@@ -37,6 +37,17 @@ static uint32_t fb[MAX_PIXELS];
 static int fb_w = BASE_W;
 static int fb_h = BASE_H;
 
+/* Persistent simulation and input state */
+static float elapsed = 0.0f;
+static float steer = 0.0f;
+static float target_steer = 0.0f;
+static int key_left = 0;
+static int key_right = 0;
+static int drag_active = 0;
+static int drag_id = 0;
+static float drag_start_x = 0.0f;
+static float drag_start_steer = 0.0f;
+
 /* 4x4 Bayer matrix for subtle Amiga-style ordered dithering */
 static const int8_t BAYER[4][4] = {
     { -8,  0, -6,  2 },
@@ -87,6 +98,10 @@ static int floor_i(float x) {
     return (x < (float)i) ? (i - 1) : i;
 }
 
+static int round_i(float x) {
+    return floor_i(x + 0.5f);
+}
+
 static inline float clamp_f(float x, float lo, float hi) {
     return x < lo ? lo : (x > hi ? hi : x);
 }
@@ -102,6 +117,15 @@ static float wrap_f(float x, float period) {
 static float smoothstep(float edge0, float edge1, float x) {
     float u = clamp_f((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
     return u * u * (3.0f - 2.0f * u);
+}
+
+static float sqrt_f(float x) {
+    if (x <= 0.0f) return 0.0f;
+    float g = (x > 1.0f) ? (x * 0.5f) : 1.0f;
+    for (int i = 0; i < 16; i++) {
+        g = 0.5f * (g + x / g);
+    }
+    return g;
 }
 
 static inline uint8_t clamp255(int v) {
@@ -1078,24 +1102,17 @@ static void draw_vehicle(const FrameCtx *c) {
 
 /* --- Main continuous multi-biome journey pipeline --- */
 
-static void init_frame_ctx(float t, float steer, int w, int h, FrameCtx *c) {
-    if (w < 64 || h < 64 || w > MAX_W || h > MAX_H || w * h > MAX_PIXELS) {
-        w = BASE_W;
-        h = BASE_H;
-    }
-    fb_w = w;
-    fb_h = h;
-
-    c->w           = w;
-    c->h           = h;
-    c->horizon     = (h * BASE_HORIZON + BASE_H / 2) / BASE_H;
-    c->ground_h    = (float)(h - c->horizon);
-    c->w_scale     = (float)w / (float)BASE_W;
+static void init_frame_ctx(float t, float s, FrameCtx *c) {
+    c->w           = fb_w;
+    c->h           = fb_h;
+    c->horizon     = (fb_h * BASE_HORIZON + BASE_H / 2) / BASE_H;
+    c->ground_h    = (float)(fb_h - c->horizon);
+    c->w_scale     = (float)fb_w / (float)BASE_W;
     c->sky_scale   = (float)c->horizon / (float)BASE_HORIZON;
     c->cam_scale   = (c->ground_h / BASE_GROUND_H) / c->w_scale;
 
     c->t           = t;
-    c->steer       = clamp_f(steer, -1.0f, 1.0f);
+    c->steer       = clamp_f(s, -1.0f, 1.0f);
     c->ship_enter  = smoothstep(0.0f, 2.6f, t);
     c->world_vis   = smoothstep(0.0f, 7.5f, t);
     c->tree_growth = smoothstep(1.0f, 6.5f, t);
@@ -1105,16 +1122,16 @@ static void init_frame_ctx(float t, float steer, int w, int h, FrameCtx *c) {
 
     c->curve       = c->world_vis * (fast_sin(t * 0.24f) * 1.0f + fast_sin(t * 0.11f + 1.1f) * 0.55f);
     c->curve_drift = c->world_vis * (fast_sin(t * 0.11f) * 2.4f + c->steer * 0.45f);
-    c->sun_x       = (float)w * 0.7375f - c->curve_drift * 5.0f * c->w_scale;
+    c->sun_x       = (float)fb_w * 0.7375f - c->curve_drift * 5.0f * c->w_scale;
 
     c->fog_r = (int)biome_mix(c, 8.0f,  54.0f, 14.0f);
     c->fog_g = (int)biome_mix(c, 46.0f, 34.0f, 52.0f);
     c->fog_b = (int)biome_mix(c, 76.0f, 68.0f, 86.0f);
 }
 
-static void render_journey(float t, float steer, int w, int h) {
+static void render_journey(float t, float s) {
     FrameCtx ctx;
-    init_frame_ctx(t, steer, w, h, &ctx);
+    init_frame_ctx(t, s, &ctx);
 
     draw_sky(&ctx);
     draw_stars(&ctx);
@@ -1135,6 +1152,88 @@ uint32_t *get_fb(void) {
     return fb;
 }
 
-void render(float t, float steer, int w, int h) {
-    render_journey(t, steer, w, h);
+uint32_t resize(int vw, int vh) {
+    if (vw < 1) vw = 1;
+    if (vh < 1) vh = 1;
+    float aspect = (float)vw / (float)vh;
+    int w = BASE_W;
+    int h = BASE_H;
+    if (aspect < (float)BASE_W / (float)BASE_H) {
+        w = round_i(sqrt_f(57600.0f * aspect));
+        if (w < 180) w = 180;
+        if (w > MAX_W) w = MAX_W;
+        h = round_i((float)w / aspect);
+        if (h > MAX_H) {
+            h = MAX_H;
+            w = round_i((float)h * aspect);
+            if (w < 64) w = 64;
+            if (w > MAX_W) w = MAX_W;
+        }
+        w &= ~1;
+        h &= ~1;
+    }
+    if (w < 64 || h < 64 || w > MAX_W || h > MAX_H || w * h > MAX_PIXELS) {
+        w = BASE_W;
+        h = BASE_H;
+    }
+    fb_w = w;
+    fb_h = h;
+    return ((uint32_t)fb_w << 16) | (uint32_t)fb_h;
+}
+
+void on_ptr(int type, int id, float x, float vw) {
+    if (type == 0) {
+        if (!drag_active) {
+            drag_active = 1;
+            drag_id = id;
+            drag_start_x = x;
+            drag_start_steer = steer;
+        }
+    } else if (type == 1) {
+        if (drag_active && drag_id == id) {
+            float span = (vw > 0.0f ? vw : 320.0f) * 0.45f;
+            if (span < 120.0f) span = 120.0f;
+            target_steer = clamp_f(drag_start_steer + (x - drag_start_x) / span, -1.0f, 1.0f);
+        }
+    } else {
+        if (drag_active && drag_id == id) {
+            drag_active = 0;
+            if (!key_left && !key_right) target_steer = 0.0f;
+        }
+    }
+}
+
+void on_key(int dir, int down) {
+    if (dir < 0) {
+        key_left = (down != 0);
+    } else if (dir > 0) {
+        key_right = (down != 0);
+    } else {
+        key_left = 0;
+        key_right = 0;
+        drag_active = 0;
+        target_steer = 0.0f;
+    }
+}
+
+void tick(float dt) {
+    if (dt < 0.0f) dt = 0.0f;
+    if (dt > 0.1f) dt = 0.1f;
+    elapsed += dt;
+
+    int key_dir = key_right - key_left;
+    if (key_dir != 0) {
+        target_steer = clamp_f(target_steer + (float)key_dir * dt * 1.6f, -1.0f, 1.0f);
+    } else if (!drag_active) {
+        target_steer = 0.0f;
+    }
+
+    float k = dt * 4.5f;
+    if (k > 1.0f) k = 1.0f;
+    steer += (target_steer - steer) * k;
+    if (target_steer == 0.0f && steer > -0.0005f && steer < 0.0005f) {
+        steer = 0.0f;
+    }
+
+    render_journey(elapsed, steer);
 }

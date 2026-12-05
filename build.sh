@@ -15,7 +15,10 @@ clang --target=wasm32 -mcpu=mvp -Oz -flto \
   -Wall -Wextra -Werror \
   -Wl,--no-entry \
   -Wl,--export=get_fb \
-  -Wl,--export=render \
+  -Wl,--export=resize \
+  -Wl,--export=on_ptr \
+  -Wl,--export=on_key \
+  -Wl,--export=tick \
   -Wl,--gc-sections \
   -Wl,--lto-O3 \
   -Wl,--strip-all \

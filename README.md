@@ -4,7 +4,7 @@
 
 ## Concept
 
-This project rejects bloated frontend toolchains and runtime dependencies in favor of low-level software rendering and raw web standards. The entire visual engine is written in freestanding C99, compiled to a minimal WebAssembly binary, and inlined into a single self-contained `index.html` designed for plain static hosting.
+This project rejects bloated frontend toolchains and runtime dependencies in favor of low-level software rendering and raw web standards. The entire visual engine, viewport sizing, and input physics are written in freestanding C99, compiled to a minimal WebAssembly binary, and inlined into a single self-contained `index.html` designed for plain static hosting.
 
 ## Technical Stack
 
@@ -17,30 +17,30 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ## Implementation Details
 
-### Software Rasterizer (`demo.c`)
-All visuals are computed per-pixel on the CPU into a static RGBA framebuffer (`uint32_t fb[MAX_PIXELS]`) through a modular per-frame pipeline (`FrameCtx`), avoiding GPU driver inconsistencies while maintaining an authentic retro-demoscene aesthetic.
+### Software Rasterizer & Simulation (`demo.c`)
+All visuals, viewport sizing, timing, and steering physics are computed in C into a static RGBA framebuffer (`uint32_t fb[MAX_PIXELS]`) through a modular per-frame pipeline (`FrameCtx`), avoiding GPU driver inconsistencies while maintaining an authentic retro-demoscene aesthetic.
 * **Continuous Multi-Biome Journey:** A smooth 45-second loop without hard cuts or harsh flashing, morphing seamlessly across three landscapes:
   * **Twilight Valley:** Amiga metallic Copperbars, 3D starfield, curving perspective road, parallax mountains, procedural pine trees, and gliding birds.
   * **Sunset Coast:** Sliced retro sunset disk, shimmering ocean with sun reflection and shoreline foam on the right, and arched coastal palm trees on the left.
   * **Aurora Alpine:** Flowing Aurora Borealis curtains, snow-capped peaks, frosted pines, and gentle drifting snowfall.
 * **Atmosphere & Craft:** Rear third-person hover-glider with banking tilt, ground shadow, twin ion thrusters, and aerodynamic wingtip contrails, paired with two-layer stratified parallax clouds, occasional shooting stars, 4×4 Bayer ordered dithering, and subtle scanlines.
 * **Adaptive Aspect Framing:** Renders at `320×180` on 16:9+ widescreen displays and dynamically adapts the logical framebuffer dimensions on narrower or portrait viewports with isotropic perspective scaling, preserving natural road, tree, horizon, and hover-glider proportions without cropping or distortion.
-* **Deterministic Math & CPU Efficiency:** Custom O(1) trigonometric approximations and integer hashing with no external math library, paired with hoisted loop invariants, bounded vertical spans, and overdraw-free mountain rendering.
+* **Interactive Physics:** Handles relative horizontal drag steering (mouse click-and-drag on desktop or touch drag on mobile) and gradual `ArrowLeft`/`ArrowRight` keyboard steering directly in WebAssembly, automatically recentering on release.
+* **Deterministic Math & CPU Efficiency:** Custom O(1) trigonometric approximations, freestanding square root, and integer hashing with no external math library, paired with hoisted loop invariants, bounded vertical spans, and overdraw-free mountain rendering.
 
-### Micro-Loader & Runtime (`template.html`)
-JavaScript is strictly limited to a minimal static display driver that maps the Wasm linear memory to an `ImageData` buffer.
-* **Interactive Controls:** Smoothly steers the hover-glider and parallax drift via relative horizontal drag (mouse click-and-drag on desktop or touch drag on mobile) and gradual `ArrowLeft`/`ArrowRight` keyboard steering on desktop, automatically recentering on release.
+### Thin DOM Bridge (`template.html`)
+JavaScript is kept to the strict browser-API minimum: decoding the Wasm module, mapping linear memory to an `ImageData` buffer, forwarding raw DOM events, and driving `requestAnimationFrame`.
 * **Early Bailout:** Bot detection (`navigator.userAgent`), `prefers-reduced-motion`, and `WebAssembly` support are checked *before* decoding or instantiating the binary.
 * **Graceful Fallback:** Crawlers, reduced-motion users, no-JS environments, and failed Wasm/Canvas initializations silently fall back to an instant static CSS gradient background and fully readable HTML with zero layout shift.
-* **Resource Management:** Deterministic `start`/`stop` lifecycle tied to `visibilitychange` prevents duplicate animation loops and background CPU usage, while clamping frame delta-time (`dt <= 0.1s`) avoids animation jumps after switching tabs.
+* **Resource Management:** Deterministic `start`/`stop` lifecycle tied to `visibilitychange` prevents duplicate animation loops and background CPU usage, while frame delta-time clamping (`dt <= 0.1s` in C) avoids animation jumps after switching tabs.
 * **Accessibility & Semantics:** Decorative canvas, overlay, and separators are hidden from assistive technologies (`aria-hidden="true"`), and official profile links carry `rel="me"`.
 
 ## Project Structure
 
 ```text
 .
-├── demo.c          # Freestanding C99 procedural demoscene engine
-├── template.html   # Page markup, CSS, and static Wasm display driver
+├── demo.c          # Freestanding C99 procedural engine, sizing, and input physics
+├── template.html   # Page markup, CSS, and minimal Wasm DOM bridge
 ├── build.sh        # Compiles demo.c -> demo.wasm and embeds it into index.html
 ├── index.html      # Self-contained build artifact
 ├── robots.txt      # Crawler rules
