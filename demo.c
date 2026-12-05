@@ -11,7 +11,6 @@
 #define MAX_PIXELS 81920
 
 #define NUM_STARS 150
-#define NUM_TREE_ROWS 14
 #define NUM_BIRDS 7
 #define NUM_SNOW 72
 #define NUM_CLOUDS 8
@@ -69,7 +68,6 @@ typedef struct {
     float steer;
     float ship_enter;
     float world_vis;
-    float tree_growth;
     float birds_vis;
     float w_val;
     float w_coast;
@@ -77,9 +75,6 @@ typedef struct {
     float curve;
     float curve_drift;
     float sun_x;
-    int fog_r;
-    int fog_g;
-    int fog_b;
 } FrameCtx;
 
 /* Mountain ridge shading parameters */
@@ -216,17 +211,6 @@ static void blend_alpha(int x, int y, int sr, int sg, int sb, float a) {
     int g = (int)((float)dg + ((float)sg - (float)dg) * a);
     int b = (int)((float)db + ((float)sb - (float)db) * a);
     fb[y * fb_w + x] = rgba(r, g, b);
-}
-
-static void draw_hline(int x0, int x1, int y, int r, int g, int b) {
-    if (y < 0 || y >= fb_h) return;
-    if (x0 > x1) { int tmp = x0; x0 = x1; x1 = tmp; }
-    if (x1 < 0 || x0 >= fb_w) return;
-    if (x0 < 0) x0 = 0;
-    if (x1 >= fb_w) x1 = fb_w - 1;
-    int scan = (y & 1) ? 7 : 8;
-    uint32_t col = rgba((r * scan) >> 3, (g * scan) >> 3, (b * scan) >> 3);
-    for (int x = x0; x <= x1; x++) fb[y * fb_w + x] = col;
 }
 
 /* --- Sky gradient + Amiga Copperbars --- */
@@ -425,26 +409,101 @@ static void draw_sunset_sun(const FrameCtx *c) {
     if (c->w_coast <= 0.01f) return;
 
     int sun_x = (int)c->sun_x;
-    int rad = (int)(21.0f * lerp_f(0.80f, 1.0f, c->w_scale));
-    int sun_y = c->horizon - (rad * 11) / 21;
+    int rad = (int)(24.0f * lerp_f(0.82f, 1.0f, c->w_scale));
+    if (rad < 10) rad = 10;
+    int sun_y = c->horizon - (rad * 10) / 24;
 
-    for (int y = sun_y - rad; y <= c->horizon; y++) {
-        if (y < 0 || y > c->horizon) continue;
+    float r_f = (float)rad;
+    float r2 = r_f * r_f;
+    float inv_2r = 1.0f / (2.0f * r_f);
+    int halo_rad = rad + 16;
+    float halo_span = (float)(halo_rad * halo_rad) - r2;
+
+    /* Wide low-sun atmospheric glare along the horizon */
+    int glare_w = rad * 3;
+    int glare_h = (int)(12.0f * c->sky_scale);
+    if (glare_h < 8) glare_h = 8;
+    for (int gy = 0; gy < glare_h; gy++) {
+        int y = c->horizon - gy;
+        if (y < 0) break;
+        float vy = 1.0f - (float)gy / (float)glare_h;
+        vy = vy * vy;
+        for (int dx = -glare_w; dx <= glare_w; dx++) {
+            int x = sun_x + dx;
+            if (x < 0 || x >= c->w) continue;
+            float vx = 1.0f - (float)(dx < 0 ? -dx : dx) / (float)glare_w;
+            float g = vx * vx * vy * 0.28f * c->w_coast;
+            if (g > 0.005f) {
+                blend_add(x, y, (int)(210.0f * g), (int)(85.0f * g), (int)(65.0f * g));
+            }
+        }
+    }
+
+    int y_min = sun_y - halo_rad;
+    if (y_min < 0) y_min = 0;
+
+    for (int y = y_min; y <= c->horizon; y++) {
         int dy = y - sun_y;
+        int dy2 = dy * dy;
 
+        /* 3-stop solar gradient: incandescent cream -> vivid amber -> deep coral-magenta */
         float ny = clamp_f((float)(y - (sun_y - rad)) / (float)(rad * 2), 0.0f, 1.0f);
-        int sr = (int)lerp_f(255.0f, 235.0f, ny);
-        int sg = (int)lerp_f(215.0f, 88.0f, ny);
-        int sb = (int)lerp_f(120.0f, 75.0f, ny);
+        float sr_f, sg_f, sb_f;
+        if (ny < 0.5f) {
+            float u = ny * 2.0f;
+            sr_f = 255.0f;
+            sg_f = lerp_f(246.0f, 162.0f, u);
+            sb_f = lerp_f(188.0f, 68.0f,  u);
+        } else {
+            float u = (ny - 0.5f) * 2.0f;
+            sr_f = lerp_f(255.0f, 226.0f, u);
+            sg_f = lerp_f(162.0f, 52.0f,  u);
+            sb_f = lerp_f(68.0f,  98.0f,  u);
+        }
 
-        for (int dx = -rad; dx <= rad; dx++) {
-            int d2 = dx * dx + dy * dy;
-            if (d2 <= rad * rad) {
-                blend_alpha(sun_x + dx, y, sr, sg, sb, 0.92f * c->w_coast);
-            } else if (d2 <= (rad + 7) * (rad + 7)) {
-                float halo = 1.0f - (float)(d2 - rad * rad) / (float)((rad + 7) * (rad + 7) - rad * rad);
-                halo = halo * halo * 0.35f * c->w_coast;
-                blend_add(sun_x + dx, y, (int)(180.0f * halo), (int)(95.0f * halo), (int)(55.0f * halo));
+        /* Subtle retro horizontal scan-slices in the lower half of the disk */
+        float slice_alpha = 1.0f;
+        if (ny > 0.48f) {
+            float low = (ny - 0.48f) / 0.52f;
+            float phase = wrap_f(low * 5.0f - c->t * 0.18f, 1.0f);
+            float gap = 0.08f + low * 0.22f;
+            if (phase < gap) {
+                float edge_s = smoothstep(0.0f, 0.04f, phase)
+                             * (1.0f - smoothstep(gap - 0.04f, gap, phase));
+                slice_alpha = 1.0f - edge_s * (0.55f + low * 0.30f);
+            }
+        }
+
+        int sr = (int)sr_f;
+        int sg = (int)sg_f;
+        int sb = (int)sb_f;
+
+        int x_min = sun_x - halo_rad;
+        int x_max = sun_x + halo_rad;
+        if (x_min < 0) x_min = 0;
+        if (x_max >= c->w) x_max = c->w - 1;
+
+        for (int x = x_min; x <= x_max; x++) {
+            int dx = x - sun_x;
+            int d2 = dx * dx + dy2;
+
+            if (d2 <= (rad + 1) * (rad + 1)) {
+                float aa = clamp_f((r2 - (float)d2) * inv_2r + 0.5f, 0.0f, 1.0f);
+                if (aa > 0.0f) {
+                    blend_alpha(x, y, sr, sg, sb, 0.96f * aa * slice_alpha * c->w_coast);
+                }
+                if (aa < 1.0f) {
+                    float rim = (1.0f - aa) * 0.45f * c->w_coast;
+                    blend_add(x, y, (int)(220.0f * rim), (int)(115.0f * rim), (int)(70.0f * rim));
+                }
+            } else if (d2 <= halo_rad * halo_rad) {
+                float h = 1.0f - ((float)d2 - r2) / halo_span;
+                float h2 = h * h;
+                float halo = (h2 * h * 0.42f + h2 * 0.12f) * c->w_coast;
+                blend_add(x, y,
+                          (int)(225.0f * halo),
+                          (int)(105.0f * halo),
+                          (int)(68.0f * halo));
             }
         }
     }
@@ -789,174 +848,6 @@ static void draw_ground(const FrameCtx *c) {
     }
 }
 
-/* --- Roadside trees (procedural pines and coastal palms) --- */
-
-static void draw_pine(int base_x, int base_y, int height, float fog, int side,
-                      float snow_amt, int fog_r, int fog_g, int fog_b) {
-    if (height < 4 || base_x < -40 || base_x >= fb_w + 40) return;
-
-    int trunk_h = height / 5;
-    if (trunk_h < 2) trunk_h = 2;
-    int trunk_w = height / 14;
-    if (trunk_w < 1) trunk_w = 1;
-
-    int tr = (int)lerp_f((float)fog_r, 24.0f, fog);
-    int tg = (int)lerp_f((float)fog_g, 20.0f, fog);
-    int tb = (int)lerp_f((float)fog_b, 26.0f, fog);
-
-    for (int y = base_y - trunk_h; y <= base_y; y++) {
-        draw_hline(base_x - trunk_w, base_x + trunk_w, y, tr, tg, tb);
-    }
-
-    int canopy_h = height - trunk_h;
-    int canopy_bot = base_y - trunk_h;
-
-    for (int tier = 0; tier < 3; tier++) {
-        float t0 = (float)tier * 0.28f;
-        float t1 = t0 + 0.48f;
-        if (t1 > 1.0f) t1 = 1.0f;
-
-        int y_bot = canopy_bot - (int)(t0 * (float)canopy_h);
-        int y_top = canopy_bot - (int)(t1 * (float)canopy_h);
-        int tier_h = y_bot - y_top;
-        if (tier_h < 2) continue;
-
-        float max_half_w = (float)height * (0.28f - (float)tier * 0.055f);
-
-        int y_start = y_top < 0 ? 0 : y_top;
-        int y_end   = y_bot >= fb_h ? (fb_h - 1) : y_bot;
-
-        for (int y = y_start; y <= y_end; y++) {
-            float prog = (float)(y - y_top) / (float)tier_h;
-            int half_w = (int)(prog * max_half_w);
-            int x_start = base_x - half_w;
-            int x_end   = base_x + half_w;
-            if (x_start < 0) x_start = 0;
-            if (x_end >= fb_w) x_end = fb_w - 1;
-
-            float tier_snow = snow_amt * (1.0f - smoothstep(0.25f, 0.72f, prog));
-
-            for (int x = x_start; x <= x_end; x++) {
-                float nx = (half_w > 0) ? (float)(x - base_x) / (float)half_w : 0.0f;
-                float lit = (side < 0) ? (nx * 0.5f + 0.5f) : (-nx * 0.5f + 0.5f);
-                lit = clamp_f(lit, 0.0f, 1.0f);
-
-                float fr   = lerp_f(lerp_f(4.0f,  16.0f, lit), 165.0f, tier_snow);
-                float fg   = lerp_f(lerp_f(30.0f, 92.0f, lit), 210.0f, tier_snow);
-                float fb_c = lerp_f(lerp_f(42.0f, 98.0f, lit), 235.0f, tier_snow);
-
-                put_px(x, y,
-                       (int)lerp_f((float)fog_r, fr,   fog),
-                       (int)lerp_f((float)fog_g, fg,   fog),
-                       (int)lerp_f((float)fog_b, fb_c, fog));
-            }
-        }
-    }
-}
-
-static void draw_palm(int base_x, int base_y, int height, float fog,
-                      int fog_r, int fog_g, int fog_b) {
-    if (height < 6 || base_x < -45 || base_x >= fb_w + 45) return;
-
-    int top_x = base_x;
-    int top_y = base_y - height;
-
-    for (int i = 0; i <= height; i++) {
-        float u = (float)i / (float)height;
-        int tx = base_x + (int)(u * u * (float)height * 0.16f);
-        int ty = base_y - i;
-        int tw = (u < 0.35f) ? (height / 24 + 1) : (height / 36);
-        if (i == height) top_x = tx;
-
-        int ring = (i & 2) ? 10 : 0;
-        int r = (int)lerp_f((float)fog_r, (float)(38 + ring),     fog);
-        int g = (int)lerp_f((float)fog_g, (float)(26 + ring / 2), fog);
-        int b = (int)lerp_f((float)fog_b, (float)(36 + ring / 2), fog);
-        draw_hline(tx - tw, tx + tw, ty, r, g, b);
-    }
-
-    int frond_len = (height * 46) / 100;
-    if (frond_len < 4) frond_len = 4;
-
-    static const float frond_dir[5][2] = {
-        { -1.00f, -0.35f },
-        { -0.68f, -0.82f },
-        {  0.08f, -0.92f },
-        {  0.75f, -0.78f },
-        {  1.05f, -0.30f }
-    };
-
-    for (int f = 0; f < 5; f++) {
-        float dx_dir = frond_dir[f][0];
-        float dy_dir = frond_dir[f][1];
-
-        for (int s = 1; s <= frond_len; s++) {
-            float u = (float)s / (float)frond_len;
-            int px = top_x + (int)(dx_dir * (float)s);
-            int py = top_y + (int)(dy_dir * (float)s + u * u * (float)frond_len * 0.58f);
-
-            int r = (int)lerp_f((float)fog_r, lerp_f(14.0f, 38.0f, u), fog);
-            int g = (int)lerp_f((float)fog_g, lerp_f(48.0f, 82.0f, u), fog);
-            int b = (int)lerp_f((float)fog_b, lerp_f(44.0f, 64.0f, u), fog);
-
-            put_px(px, py,     r, g, b);
-            put_px(px, py + 1, r, g, b);
-            if (u > 0.25f && u < 0.85f && height > 20) {
-                put_px(px, py + 2, r / 2, g / 2, b / 2);
-            }
-        }
-    }
-}
-
-static void draw_trees(const FrameCtx *c) {
-    if (c->tree_growth <= 0.01f) return;
-
-    const float spacing = 1.65f;
-    float travel = c->t * TRAVEL_SPEED;
-    int base_row = floor_i(travel / spacing);
-    float depth_k = 26.0f * c->cam_scale;
-    float tree_x_k = 0.91575f / c->cam_scale;
-
-    for (int i = NUM_TREE_ROWS - 1; i >= 0; i--) {
-        int row_id = base_row + i;
-        float z = (float)row_id * spacing - travel + 0.75f;
-        if (z < 0.55f) continue;
-
-        float dy = depth_k / z;
-        int sy = c->horizon + (int)dy;
-        if (sy <= c->horizon + 1 || sy >= c->h + 24) continue;
-
-        float norm_y = clamp_f(dy / c->ground_h, 0.0f, 1.0f);
-        float road_cx = road_center_x(c, 1.0f - norm_y);
-        float z_norm = z * c->w_scale;
-        float fog = depth_fog(z_norm);
-
-        /* Lock tree biome at row birth time so trees never morph mid-scroll */
-        float row_t = (float)row_id * (spacing / TRAVEL_SPEED);
-        float rv, rc, ra;
-        get_biomes(row_t, &rv, &rc, &ra);
-
-        for (int side = -1; side <= 1; side += 2) {
-            if (side > 0 && rc > 0.35f) continue;
-
-            uint32_t seed = (uint32_t)(row_id * 7 + (side < 0 ? 1 : 3));
-            if ((hash_u32(seed) & 7u) == 0u) continue;
-
-            float lateral = 1.55f + hash_f(seed + 1u) * 1.45f;
-            float size_var = 0.80f + hash_f(seed + 2u) * 0.45f;
-
-            int sx = (int)(road_cx + (float)side * lateral * dy * tree_x_k);
-            int tree_h = (int)(c->tree_growth * size_var * (54.0f / (z_norm * 0.42f + 0.55f)));
-
-            if (rc > 0.5f) {
-                draw_palm(sx, sy, tree_h, fog, c->fog_r, c->fog_g, c->fog_b);
-            } else {
-                draw_pine(sx, sy, tree_h, fog, side, ra, c->fog_r, c->fog_g, c->fog_b);
-            }
-        }
-    }
-}
-
 /* --- Gentle drifting alpine snow (Alpine biome) --- */
 
 static void draw_snow(const FrameCtx *c) {
@@ -1110,7 +1001,6 @@ static void init_frame_ctx(float t, float s, FrameCtx *c) {
     c->steer       = clamp_f(s, -1.0f, 1.0f);
     c->ship_enter  = smoothstep(0.0f, 2.6f, t);
     c->world_vis   = smoothstep(0.0f, 7.5f, t);
-    c->tree_growth = smoothstep(1.0f, 6.5f, t);
     c->birds_vis   = smoothstep(2.5f, 5.5f, t);
 
     get_biomes(t, &c->w_val, &c->w_coast, &c->w_alp);
@@ -1118,10 +1008,6 @@ static void init_frame_ctx(float t, float s, FrameCtx *c) {
     c->curve       = c->world_vis * (fast_sin(t * 0.24f) * 1.0f + fast_sin(t * 0.11f + 1.1f) * 0.55f);
     c->curve_drift = c->world_vis * (fast_sin(t * 0.11f) * 2.4f + c->steer * 0.45f);
     c->sun_x       = (float)fb_w * 0.7375f - c->curve_drift * 5.0f * c->w_scale;
-
-    c->fog_r = (int)biome_mix(c, 8.0f,  54.0f, 14.0f);
-    c->fog_g = (int)biome_mix(c, 46.0f, 34.0f, 52.0f);
-    c->fog_b = (int)biome_mix(c, 76.0f, 68.0f, 86.0f);
 }
 
 static void render_journey(float t, float s) {
@@ -1136,7 +1022,6 @@ static void render_journey(float t, float s) {
     draw_mountains(&ctx);
     draw_birds(&ctx);
     draw_ground(&ctx);
-    draw_trees(&ctx);
     draw_snow(&ctx);
     draw_vehicle(&ctx);
 }
