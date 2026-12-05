@@ -1,9 +1,15 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define W 320
-#define H 180
-#define HORIZON 104
+#define BASE_W 320
+#define BASE_H 180
+#define BASE_HORIZON 104
+#define BASE_GROUND_H ((float)(BASE_H - BASE_HORIZON))
+
+#define MAX_W 320
+#define MAX_H 420
+#define MAX_PIXELS 81920
+
 #define NUM_STARS 150
 #define NUM_TREE_ROWS 14
 #define NUM_BIRDS 7
@@ -12,7 +18,6 @@
 
 #define CYCLE_LEN 45.0f
 #define TRAVEL_SPEED 3.8f
-#define GROUND_H ((float)(H - HORIZON))
 
 /* Freestanding memory primitives (kept by LTO only if LLVM emits calls) */
 void *memcpy(void *dst, const void *src, size_t n) {
@@ -28,7 +33,9 @@ void *memset(void *dst, int v, size_t n) {
     return dst;
 }
 
-static uint32_t fb[W * H];
+static uint32_t fb[MAX_PIXELS];
+static int fb_w = BASE_W;
+static int fb_h = BASE_H;
 
 /* 4x4 Bayer matrix for subtle Amiga-style ordered dithering */
 static const int8_t BAYER[4][4] = {
@@ -40,6 +47,13 @@ static const int8_t BAYER[4][4] = {
 
 /* Per-frame shared state */
 typedef struct {
+    int w;
+    int h;
+    int horizon;
+    float ground_h;
+    float w_scale;
+    float sky_scale;
+    float cam_scale;
     float t;
     float steer;
     float ship_enter;
@@ -143,7 +157,7 @@ static float biome_mix(const FrameCtx *c, float val, float coast, float alp) {
 }
 
 static inline float road_center_x(const FrameCtx *c, float inv_y) {
-    return (float)(W / 2) + c->curve * inv_y * inv_y * 56.0f;
+    return (float)(c->w / 2) + c->curve * inv_y * inv_y * (56.0f * c->w_scale);
 }
 
 static inline float depth_fog(float depth) {
@@ -153,52 +167,54 @@ static inline float depth_fog(float depth) {
 /* --- Drawing primitives --- */
 
 static void put_px(int x, int y, int r, int g, int b) {
-    if (x < 0 || x >= W || y < 0 || y >= H) return;
+    if (x < 0 || x >= fb_w || y < 0 || y >= fb_h) return;
     int scan = (y & 1) ? 7 : 8;
-    fb[y * W + x] = rgba((r * scan) >> 3, (g * scan) >> 3, (b * scan) >> 3);
+    fb[y * fb_w + x] = rgba((r * scan) >> 3, (g * scan) >> 3, (b * scan) >> 3);
 }
 
 static void blend_add(int x, int y, int ar, int ag, int ab) {
-    if (x < 0 || x >= W || y < 0 || y >= H) return;
-    uint32_t p = fb[y * W + x];
+    if (x < 0 || x >= fb_w || y < 0 || y >= fb_h) return;
+    uint32_t p = fb[y * fb_w + x];
     int r = (int)(p & 0xFFu) + ar;
     int g = (int)((p >> 8) & 0xFFu) + ag;
     int b = (int)((p >> 16) & 0xFFu) + ab;
-    fb[y * W + x] = rgba(r, g, b);
+    fb[y * fb_w + x] = rgba(r, g, b);
 }
 
 static void blend_alpha(int x, int y, int sr, int sg, int sb, float a) {
-    if (x < 0 || x >= W || y < 0 || y >= H || a <= 0.0f) return;
+    if (x < 0 || x >= fb_w || y < 0 || y >= fb_h || a <= 0.0f) return;
     if (a > 1.0f) a = 1.0f;
-    uint32_t p = fb[y * W + x];
+    uint32_t p = fb[y * fb_w + x];
     int dr = (int)(p & 0xFFu);
     int dg = (int)((p >> 8) & 0xFFu);
     int db = (int)((p >> 16) & 0xFFu);
     int r = (int)((float)dr + ((float)sr - (float)dr) * a);
     int g = (int)((float)dg + ((float)sg - (float)dg) * a);
     int b = (int)((float)db + ((float)sb - (float)db) * a);
-    fb[y * W + x] = rgba(r, g, b);
+    fb[y * fb_w + x] = rgba(r, g, b);
 }
 
 static void draw_hline(int x0, int x1, int y, int r, int g, int b) {
-    if (y < 0 || y >= H) return;
+    if (y < 0 || y >= fb_h) return;
     if (x0 > x1) { int tmp = x0; x0 = x1; x1 = tmp; }
-    if (x1 < 0 || x0 >= W) return;
+    if (x1 < 0 || x0 >= fb_w) return;
     if (x0 < 0) x0 = 0;
-    if (x1 >= W) x1 = W - 1;
+    if (x1 >= fb_w) x1 = fb_w - 1;
     int scan = (y & 1) ? 7 : 8;
     uint32_t col = rgba((r * scan) >> 3, (g * scan) >> 3, (b * scan) >> 3);
-    for (int x = x0; x <= x1; x++) fb[y * W + x] = col;
+    for (int x = x0; x <= x1; x++) fb[y * fb_w + x] = col;
 }
 
-/* --- 1. Sky gradient + Amiga Copperbars --- */
+/* --- Sky gradient + Amiga Copperbars --- */
 
 static void draw_sky(const FrameCtx *c) {
+    float sy = c->sky_scale;
     float bar_y[4];
-    bar_y[0] = 34.0f + fast_sin(c->t * 0.95f) * 20.0f;
-    bar_y[1] = 46.0f + fast_sin(c->t * 0.95f + 0.9f) * 22.0f;
-    bar_y[2] = 58.0f + fast_sin(c->t * 0.95f + 1.8f) * 20.0f;
-    bar_y[3] = 70.0f + fast_sin(c->t * 0.65f + 2.7f) * 16.0f;
+    bar_y[0] = (34.0f + fast_sin(c->t * 0.95f) * 20.0f) * sy;
+    bar_y[1] = (46.0f + fast_sin(c->t * 0.95f + 0.9f) * 22.0f) * sy;
+    bar_y[2] = (58.0f + fast_sin(c->t * 0.95f + 1.8f) * 20.0f) * sy;
+    bar_y[3] = (70.0f + fast_sin(c->t * 0.65f + 2.7f) * 16.0f) * sy;
+    float half_h = 10.5f * sy;
 
     static const uint8_t bar_col[4][3] = {
         { 10,  75, 220 },
@@ -211,9 +227,11 @@ static void draw_sky(const FrameCtx *c) {
     float hg_r = lerp_f(42.0f,  biome_mix(c, 54.0f,  165.0f, 48.0f),  c->world_vis);
     float hg_g = lerp_f(175.0f, biome_mix(c, 175.0f, 88.0f,  165.0f), c->world_vis);
     float hg_b = lerp_f(215.0f, biome_mix(c, 195.0f, 76.0f,  210.0f), c->world_vis);
+    int hg_band = (int)(18.0f * sy);
+    if (hg_band < 18) hg_band = 18;
 
-    for (int y = 0; y <= HORIZON; y++) {
-        float ny = (float)y / (float)HORIZON;
+    for (int y = 0; y <= c->horizon; y++) {
+        float ny = (float)y / (float)c->horizon;
         float ny2 = ny * ny;
 
         float sky_r = biome_mix(c, 4.0f  + ny2 * 26.0f,  14.0f + ny2 * 96.0f, 2.0f  + ny2 * 14.0f);
@@ -224,9 +242,9 @@ static void draw_sky(const FrameCtx *c) {
         int sg = (int)lerp_f(8.0f  + ny2 * 52.0f, sky_g, c->world_vis);
         int sb = (int)lerp_f(24.0f + ny  * 96.0f, sky_b, c->world_vis);
 
-        int dist_h = HORIZON - y;
-        if (dist_h < 18) {
-            float hg = 1.0f - (float)dist_h / 18.0f;
+        int dist_h = c->horizon - y;
+        if (dist_h < hg_band) {
+            float hg = 1.0f - (float)dist_h / (float)hg_band;
             hg = hg * hg * hg;
             sr += (int)(hg * hg_r);
             sg += (int)(hg * hg_g);
@@ -237,7 +255,6 @@ static void draw_sky(const FrameCtx *c) {
             for (int b = 0; b < 4; b++) {
                 float dy = (float)y - bar_y[b];
                 if (dy < 0.0f) dy = -dy;
-                const float half_h = 10.5f;
                 if (dy < half_h) {
                     float k = 1.0f - (dy / half_h);
                     float body = k * k * copper_strength;
@@ -251,8 +268,8 @@ static void draw_sky(const FrameCtx *c) {
 
         int scan = (y & 1) ? 7 : 8;
         const int8_t *bayer_row = BAYER[y & 3];
-        uint32_t *row = &fb[y * W];
-        for (int x = 0; x < W; x++) {
+        uint32_t *row = &fb[y * c->w];
+        for (int x = 0; x < c->w; x++) {
             int d = bayer_row[x & 3];
             row[x] = rgba(((sr + d) * scan) >> 3,
                           ((sg + d) * scan) >> 3,
@@ -261,14 +278,14 @@ static void draw_sky(const FrameCtx *c) {
     }
 }
 
-/* --- 2. 3D Starfield + occasional slow shooting stars --- */
+/* --- 3D Starfield + occasional slow shooting stars --- */
 
-static void draw_shooting_stars(float t, float vis) {
+static void draw_shooting_stars(const FrameCtx *c, float vis) {
     if (vis <= 0.05f) return;
 
     const float period = 7.5f;
-    int idx = floor_i(t / period);
-    float local_t = t - (float)idx * period;
+    int idx = floor_i(c->t / period);
+    float local_t = c->t - (float)idx * period;
     if (local_t > 0.85f) return;
 
     float u = local_t / 0.85f;
@@ -276,18 +293,18 @@ static void draw_shooting_stars(float t, float vis) {
     if (fade <= 0.01f) return;
 
     uint32_t seed = (uint32_t)(idx + 11) * 19u;
-    float x0 = 50.0f + hash_f(seed) * 210.0f;
-    float y0 = 10.0f + hash_f(seed + 1u) * 26.0f;
+    float x0 = (50.0f + hash_f(seed) * 210.0f) * c->w_scale;
+    float y0 = (10.0f + hash_f(seed + 1u) * 26.0f) * c->sky_scale;
     float dir = (hash_u32(seed + 2u) & 1u) ? 1.0f : -1.0f;
 
-    float head_x = x0 + dir * u * 54.0f;
-    float head_y = y0 + u * 22.0f;
+    float head_x = x0 + dir * u * 54.0f * c->w_scale;
+    float head_y = y0 + u * 22.0f * c->sky_scale;
 
     for (int s = 0; s < 14; s++) {
         float sf = 1.0f - (float)s / 14.0f;
         int px = (int)(head_x - dir * (float)s * 1.4f);
         int py = (int)(head_y - (float)s * 0.57f);
-        if (py >= HORIZON - 8) continue;
+        if (py >= c->horizon - 8) continue;
 
         float k = sf * sf * fade;
         blend_add(px, py, (int)(160.0f * k), (int)(225.0f * k), (int)(255.0f * k));
@@ -296,6 +313,11 @@ static void draw_shooting_stars(float t, float vis) {
 
 static void draw_stars(const FrameCtx *c) {
     float star_vis = lerp_f(1.0f, biome_mix(c, 0.55f, 0.18f, 0.85f), c->world_vis);
+    float cx = (float)(c->w / 2);
+    float cy = (float)c->horizon - 16.0f * c->sky_scale;
+    float sx_k = 95.0f * c->w_scale;
+    float sy_k = 65.0f * c->sky_scale;
+
     for (int i = 0; i < NUM_STARS; i++) {
         uint32_t id = (uint32_t)(i + 1) * 3u;
         float sx0 = (hash_f(id) - 0.5f) * 2.4f;
@@ -312,9 +334,9 @@ static void draw_stars(const FrameCtx *c) {
 
         for (int s = 0; s < 3; s++) {
             float tz = pz + (float)s * 0.016f;
-            int px = (int)((float)(W / 2) + (sx0 / tz) * 95.0f);
-            int py = (int)((float)(HORIZON - 16) + (sy0 / tz) * 65.0f);
-            if (py >= HORIZON) continue;
+            int px = (int)(cx + (sx0 / tz) * sx_k);
+            int py = (int)(cy + (sy0 / tz) * sy_k);
+            if (py >= c->horizon) continue;
 
             float fade = (s == 0) ? 1.0f : (s == 1 ? 0.48f : 0.20f);
             blend_add(px, py,
@@ -324,37 +346,45 @@ static void draw_stars(const FrameCtx *c) {
         }
     }
 
-    draw_shooting_stars(c->t, (c->w_val * 0.75f + c->w_alp * 1.0f) * c->world_vis);
+    draw_shooting_stars(c, (c->w_val * 0.75f + c->w_alp * 1.0f) * c->world_vis);
 }
 
-/* --- 3. Sky features: Aurora, Sunset disk, Stratified parallax clouds --- */
+/* --- Sky features: Aurora, Sunset disk, Stratified parallax clouds --- */
 
 static void draw_aurora(const FrameCtx *c) {
     if (c->w_alp <= 0.01f) return;
 
-    for (int x = 0; x < W; x++) {
-        float fx = (float)x * 0.025f;
-        float wave1 = fast_sin(fx * 1.4f + c->t * 0.38f) * 14.0f
-                    + fast_sin(fx * 3.1f - c->t * 0.24f) * 6.0f;
-        float wave2 = fast_sin(fx * 1.9f - c->t * 0.31f + 2.0f) * 11.0f;
+    float sy = c->sky_scale;
+    float band1_lo = 14.0f * sy;
+    float band1_hi = 26.0f * sy;
+    float band2_lo = 10.0f * sy;
+    float band2_hi = 22.0f * sy;
 
-        float base_y1 = 30.0f + wave1;
-        float base_y2 = 46.0f + wave2;
+    for (int x = 0; x < c->w; x++) {
+        float fx = (float)x * 0.025f;
+        float wave1 = (fast_sin(fx * 1.4f + c->t * 0.38f) * 14.0f
+                     + fast_sin(fx * 3.1f - c->t * 0.24f) * 6.0f) * sy;
+        float wave2 = fast_sin(fx * 1.9f - c->t * 0.31f + 2.0f) * 11.0f * sy;
+
+        float base_y1 = 30.0f * sy + wave1;
+        float base_y2 = 46.0f * sy + wave2;
         float shimmer = 0.65f + 0.35f * fast_sin(fx * 4.5f + c->t * 0.7f);
 
-        int y_min = floor_i((base_y1 - 14.0f < base_y2 - 10.0f) ? (base_y1 - 14.0f) : (base_y2 - 10.0f));
-        int y_max = floor_i((base_y1 + 26.0f > base_y2 + 22.0f) ? (base_y1 + 26.0f) : (base_y2 + 22.0f)) + 1;
+        int y_min = floor_i((base_y1 - band1_lo < base_y2 - band2_lo)
+                            ? (base_y1 - band1_lo) : (base_y2 - band2_lo));
+        int y_max = floor_i((base_y1 + band1_hi > base_y2 + band2_hi)
+                            ? (base_y1 + band1_hi) : (base_y2 + band2_hi)) + 1;
         if (y_min < 6) y_min = 6;
-        if (y_max > HORIZON - 12) y_max = HORIZON - 12;
+        if (y_max > c->horizon - 12) y_max = c->horizon - 12;
 
         for (int y = y_min; y < y_max; y++) {
             float d1 = (float)y - base_y1;
             float d2 = (float)y - base_y2;
 
-            float a1 = (d1 > -14.0f && d1 < 26.0f)
-                ? (1.0f - (d1 < 0.0f ? -d1 / 14.0f : d1 / 26.0f)) : 0.0f;
-            float a2 = (d2 > -10.0f && d2 < 22.0f)
-                ? (1.0f - (d2 < 0.0f ? -d2 / 10.0f : d2 / 22.0f)) : 0.0f;
+            float a1 = (d1 > -band1_lo && d1 < band1_hi)
+                ? (1.0f - (d1 < 0.0f ? -d1 / band1_lo : d1 / band1_hi)) : 0.0f;
+            float a2 = (d2 > -band2_lo && d2 < band2_hi)
+                ? (1.0f - (d2 < 0.0f ? -d2 / band2_lo : d2 / band2_hi)) : 0.0f;
 
             float intensity = (a1 * a1 * 0.75f + a2 * a2 * 0.55f) * shimmer * c->w_alp;
             if (intensity <= 0.02f) continue;
@@ -370,12 +400,12 @@ static void draw_aurora(const FrameCtx *c) {
 static void draw_sunset_sun(const FrameCtx *c) {
     if (c->w_coast <= 0.01f) return;
 
-    int sun_x = 236 - (int)(c->curve_drift * 5.0f);
-    int sun_y = HORIZON - 11;
-    int rad = 21;
+    int sun_x = (int)c->sun_x;
+    int rad = (int)(21.0f * lerp_f(0.80f, 1.0f, c->w_scale));
+    int sun_y = c->horizon - (rad * 11) / 21;
 
-    for (int y = sun_y - rad; y <= HORIZON; y++) {
-        if (y < 0 || y > HORIZON) continue;
+    for (int y = sun_y - rad; y <= c->horizon; y++) {
+        if (y < 0 || y > c->horizon) continue;
         int dy = y - sun_y;
 
         if (dy > 4) {
@@ -401,10 +431,10 @@ static void draw_sunset_sun(const FrameCtx *c) {
     }
 }
 
-static void draw_cloud_puff(int cx, int cy, int rx, int ry,
+static void draw_cloud_puff(const FrameCtx *c, int cx, int cy, int rx, int ry,
                             int tr, int tg, int tb,
                             int br, int bg, int bb, float alpha) {
-    if (cx + rx < 0 || cx - rx >= W || cy + ry < 0 || cy - ry >= HORIZON) return;
+    if (cx + rx < 0 || cx - rx >= c->w || cy + ry < 0 || cy - ry >= c->horizon) return;
 
     float inv_rx2 = 1.0f / (float)(rx * rx);
     float inv_ry2 = 1.0f / (float)(ry * ry);
@@ -412,12 +442,12 @@ static void draw_cloud_puff(int cx, int cy, int rx, int ry,
     int dy_min = -ry;
     int dy_max = ry;
     if (cy + dy_min < 0) dy_min = -cy;
-    if (cy + dy_max >= HORIZON - 2) dy_max = HORIZON - 3 - cy;
+    if (cy + dy_max >= c->horizon - 2) dy_max = c->horizon - 3 - cy;
 
     int dx_min = -rx;
     int dx_max = rx;
     if (cx + dx_min < 0) dx_min = -cx;
-    if (cx + dx_max >= W) dx_max = W - 1 - cx;
+    if (cx + dx_max >= c->w) dx_max = c->w - 1 - cx;
 
     for (int dy = dy_min; dy <= dy_max; dy++) {
         int y = cy + dy;
@@ -453,6 +483,7 @@ static void draw_clouds(const FrameCtx *c) {
 
     /* Keep clouds airy in Alpine pass so Aurora curtains stay prominent */
     float density = c->world_vis * biome_mix(c, 0.44f, 0.56f, 0.26f);
+    float wrap_w = (float)(c->w + 140);
 
     for (int i = 0; i < NUM_CLOUDS; i++) {
         uint32_t id = (uint32_t)(i + 31) * 11u;
@@ -460,26 +491,26 @@ static void draw_clouds(const FrameCtx *c) {
 
         float speed = near_layer ? 4.2f : 1.9f;
         float parallax = near_layer ? 11.0f : 5.0f;
-        float start_x = hash_f(id) * (float)(W + 140);
-        int base_y = near_layer
-            ? (44 + (int)(hash_f(id + 1u) * 28.0f))
-            : (16 + (int)(hash_f(id + 1u) * 24.0f));
+        float start_x = hash_f(id) * wrap_w;
+        int base_y = (int)((near_layer
+            ? (44.0f + hash_f(id + 1u) * 28.0f)
+            : (16.0f + hash_f(id + 1u) * 24.0f)) * c->sky_scale);
 
         float raw_x = start_x - c->t * speed - c->curve_drift * parallax;
-        int cx = (int)wrap_f(raw_x, (float)(W + 140)) - 70;
+        int cx = (int)wrap_f(raw_x, wrap_w) - 70;
 
         int rx = near_layer ? (20 + (int)(hash_f(id + 2u) * 14.0f)) : (15 + (int)(hash_f(id + 2u) * 10.0f));
         int ry = near_layer ? (5  + (int)(hash_f(id + 3u) * 3.0f))  : (3  + (int)(hash_f(id + 3u) * 2.0f));
         float a = density * (near_layer ? 1.0f : 0.72f);
 
         /* Three overlapping puffs form a stratified Amiga cloud bank */
-        draw_cloud_puff(cx - rx / 2, base_y + 1, (rx * 3) / 4, (ry * 4) / 5, tr, tg, tb, br, bg, bb, a * 0.85f);
-        draw_cloud_puff(cx + rx / 2, base_y + 1, (rx * 2) / 3, (ry * 4) / 5, tr, tg, tb, br, bg, bb, a * 0.85f);
-        draw_cloud_puff(cx,          base_y - 1, rx,           ry,           tr, tg, tb, br, bg, bb, a);
+        draw_cloud_puff(c, cx - rx / 2, base_y + 1, (rx * 3) / 4, (ry * 4) / 5, tr, tg, tb, br, bg, bb, a * 0.85f);
+        draw_cloud_puff(c, cx + rx / 2, base_y + 1, (rx * 2) / 3, (ry * 4) / 5, tr, tg, tb, br, bg, bb, a * 0.85f);
+        draw_cloud_puff(c, cx,          base_y - 1, rx,           ry,           tr, tg, tb, br, bg, bb, a);
     }
 }
 
-/* --- 4. Parallax mountain silhouettes (biome-aware with snowcaps) --- */
+/* --- Parallax mountain silhouettes (biome-aware with snowcaps) --- */
 
 static void draw_mountain_span(const FrameCtx *c, int x, int top_y, int y_end,
                                float denom, const RidgeStyle *st) {
@@ -516,10 +547,13 @@ static void draw_mountains(const FrameCtx *c) {
 
     float alp_far_boost  = 1.0f + c->w_alp * 0.55f;
     float alp_near_boost = 1.0f + c->w_alp * 0.35f;
+    float m_h_scale      = lerp_f(1.0f, c->sky_scale, 0.35f);
+    float coast_lo       = (float)c->w * 0.34375f;
+    float coast_hi       = (float)c->w * 0.625f;
 
-    for (int x = 0; x < W; x++) {
-        float coast_mask = 1.0f - c->w_coast * smoothstep(110.0f, 200.0f, (float)x);
-        float m_scale = c->world_vis * coast_mask;
+    for (int x = 0; x < c->w; x++) {
+        float coast_mask = 1.0f - c->w_coast * smoothstep(coast_lo, coast_hi, (float)x);
+        float m_scale = c->world_vis * coast_mask * m_h_scale;
         if (m_scale <= 0.02f) continue;
 
         float fx = (float)x * 0.022f + c->curve_drift * 0.45f;
@@ -528,37 +562,39 @@ static void draw_mountains(const FrameCtx *c) {
                     + fast_sin(fx * 2.7f + 1.3f) * 3.5f
                     + fast_sin(fx * 5.3f + 0.4f) * 1.5f) * alp_far_boost;
         if (h_far < 2.0f) h_far = 2.0f;
-        int top_far = HORIZON - (int)(h_far * m_scale);
+        int top_far = c->horizon - (int)(h_far * m_scale);
 
         float nx = (float)x * 0.036f + c->curve_drift * 0.95f + 2.1f;
         float h_near = (5.5f
                      + fast_sin(nx * 1.3f) * 4.2f
                      + fast_sin(nx * 3.1f + 2.0f) * 2.2f) * alp_near_boost;
         if (h_near < 1.5f) h_near = 1.5f;
-        int top_near = HORIZON - (int)(h_near * m_scale);
+        int top_near = c->horizon - (int)(h_near * m_scale);
 
         /* Draw only the visible upper portion of the far ridge (no overdraw) */
-        int far_end = (top_near - 1 < HORIZON) ? (top_near - 1) : HORIZON;
-        draw_mountain_span(c, x, top_far,  far_end, h_far  * m_scale + 1.0f, &FAR_RIDGE);
-        draw_mountain_span(c, x, top_near, HORIZON, h_near * m_scale + 1.0f, &NEAR_RIDGE);
+        int far_end = (top_near - 1 < c->horizon) ? (top_near - 1) : c->horizon;
+        draw_mountain_span(c, x, top_far,  far_end,    h_far  * m_scale + 1.0f, &FAR_RIDGE);
+        draw_mountain_span(c, x, top_near, c->horizon, h_near * m_scale + 1.0f, &NEAR_RIDGE);
     }
 }
 
-/* --- 5. Flying birds in the upper sky --- */
+/* --- Flying birds in the upper sky --- */
 
 static void draw_birds(const FrameCtx *c) {
     float birds_vis = c->birds_vis * (1.0f - c->w_alp * 0.85f);
     if (birds_vis <= 0.01f) return;
 
+    float wrap_w = (float)(c->w + 80);
+
     for (int i = 0; i < NUM_BIRDS; i++) {
         uint32_t id = (uint32_t)(i + 17) * 5u;
         float speed = 10.0f + hash_f(id) * 14.0f;
-        float start_x = hash_f(id + 1u) * (float)(W + 80);
-        float base_y = 18.0f + hash_f(id + 2u) * 44.0f;
+        float start_x = hash_f(id + 1u) * wrap_w;
+        float base_y = (18.0f + hash_f(id + 2u) * 44.0f) * c->sky_scale;
         float phase = hash_f(id + 3u) * 6.283185f;
         int span = (i % 3 == 0) ? 5 : 4;
 
-        float bx = wrap_f(start_x + c->t * speed, (float)(W + 80)) - 40.0f;
+        float bx = wrap_f(start_x + c->t * speed, wrap_w) - 40.0f;
         float by = base_y + fast_sin(c->t * 0.9f + phase) * 3.5f;
 
         float flap = fast_sin(c->t * 5.0f + phase);
@@ -581,7 +617,7 @@ static void draw_birds(const FrameCtx *c) {
     }
 }
 
-/* --- 6. Curving perspective ground: cyber grid -> Valley / Coast / Alpine --- */
+/* --- Curving perspective ground: cyber grid -> Valley / Coast / Alpine --- */
 
 static void draw_ground(const FrameCtx *c) {
     float sway = fast_sin(c->t * 0.4f) * 1.4f * (1.0f - c->world_vis);
@@ -603,14 +639,16 @@ static void draw_ground(const FrameCtx *c) {
 
     int blend_cyber = (c->world_vis < 1.0f);
     int has_coast   = (c->w_coast > 0.0f);
+    float depth_k   = 26.0f * c->cam_scale;
+    float hglow_k   = 0.20f * (BASE_GROUND_H / c->ground_h);
 
-    for (int y = HORIZON + 1; y < H; y++) {
-        float dy = (float)(y - HORIZON);
-        float norm_y = dy / GROUND_H;
+    for (int y = c->horizon + 1; y < c->h; y++) {
+        float dy = (float)(y - c->horizon);
+        float norm_y = dy / c->ground_h;
         float inv_y = 1.0f - norm_y;
-        float depth = 26.0f / dy;
-        float fog = depth_fog(depth);
-        float hglow = 1.0f / (1.0f + dy * 0.20f);
+        float depth = depth_k / dy;
+        float fog = depth_fog(depth * c->w_scale);
+        float hglow = 1.0f / (1.0f + dy * hglow_k);
 
         float road_cx = road_center_x(c, inv_y);
 
@@ -647,13 +685,13 @@ static void draw_ground(const FrameCtx *c) {
         int hg_add_g = (int)(hglow * hgg);
         int hg_add_b = (int)(hglow * hgb);
 
-        float sun_spec_k = 0.0022f + norm_y * 0.004f;
+        float sun_spec_k = (0.0022f + norm_y * 0.004f) / (c->w_scale * c->w_scale);
 
         int scan = (y & 1) ? 7 : 8;
         const int8_t *bayer_row = BAYER[y & 3];
-        uint32_t *row = &fb[y * W];
+        uint32_t *row = &fb[y * c->w];
 
-        for (int x = 0; x < W; x++) {
+        for (int x = 0; x < c->w; x++) {
             float wx = ((float)x - road_cx) * depth * 0.042f + sway;
             float awx = wx < 0.0f ? -wx : wx;
             float sr, sg, sb;
@@ -685,7 +723,7 @@ static void draw_ground(const FrameCtx *c) {
                         csb = foam_b;
                     } else {
                         float rip = fast_sin(wx * 1.9f + depth * 2.1f - c->t * 2.4f);
-                        float sun_dx = ((float)x - c->sun_x) + rip * 7.0f;
+                        float sun_dx = ((float)x - c->sun_x) + rip * 7.0f * c->w_scale;
                         float sun_spec = 1.0f / (1.0f + sun_dx * sun_dx * sun_spec_k);
                         float sparkle = (rip > 0.35f) ? (rip - 0.35f) * 1.4f : 0.0f;
 
@@ -732,11 +770,11 @@ static void draw_ground(const FrameCtx *c) {
     }
 }
 
-/* --- 7. Roadside trees (procedural pines and coastal palms) --- */
+/* --- Roadside trees (procedural pines and coastal palms) --- */
 
 static void draw_pine(int base_x, int base_y, int height, float fog, int side,
                       float snow_amt, int fog_r, int fog_g, int fog_b) {
-    if (height < 4 || base_x < -40 || base_x >= W + 40) return;
+    if (height < 4 || base_x < -40 || base_x >= fb_w + 40) return;
 
     int trunk_h = height / 5;
     if (trunk_h < 2) trunk_h = 2;
@@ -767,7 +805,7 @@ static void draw_pine(int base_x, int base_y, int height, float fog, int side,
         float max_half_w = (float)height * (0.28f - (float)tier * 0.055f);
 
         int y_start = y_top < 0 ? 0 : y_top;
-        int y_end   = y_bot >= H ? (H - 1) : y_bot;
+        int y_end   = y_bot >= fb_h ? (fb_h - 1) : y_bot;
 
         for (int y = y_start; y <= y_end; y++) {
             float prog = (float)(y - y_top) / (float)tier_h;
@@ -775,7 +813,7 @@ static void draw_pine(int base_x, int base_y, int height, float fog, int side,
             int x_start = base_x - half_w;
             int x_end   = base_x + half_w;
             if (x_start < 0) x_start = 0;
-            if (x_end >= W)  x_end = W - 1;
+            if (x_end >= fb_w) x_end = fb_w - 1;
 
             float tier_snow = snow_amt * (1.0f - smoothstep(0.25f, 0.72f, prog));
 
@@ -799,7 +837,7 @@ static void draw_pine(int base_x, int base_y, int height, float fog, int side,
 
 static void draw_palm(int base_x, int base_y, int height, float fog,
                       int fog_r, int fog_g, int fog_b) {
-    if (height < 6 || base_x < -45 || base_x >= W + 45) return;
+    if (height < 6 || base_x < -45 || base_x >= fb_w + 45) return;
 
     int top_x = base_x;
     int top_y = base_y - height;
@@ -857,19 +895,22 @@ static void draw_trees(const FrameCtx *c) {
     const float spacing = 1.65f;
     float travel = c->t * TRAVEL_SPEED;
     int base_row = floor_i(travel / spacing);
+    float depth_k = 26.0f * c->cam_scale;
+    float tree_x_k = 0.91575f / c->cam_scale;
 
     for (int i = NUM_TREE_ROWS - 1; i >= 0; i--) {
         int row_id = base_row + i;
         float z = (float)row_id * spacing - travel + 0.75f;
         if (z < 0.55f) continue;
 
-        float dy = 26.0f / z;
-        int sy = HORIZON + (int)dy;
-        if (sy <= HORIZON + 1 || sy >= H + 24) continue;
+        float dy = depth_k / z;
+        int sy = c->horizon + (int)dy;
+        if (sy <= c->horizon + 1 || sy >= c->h + 24) continue;
 
-        float norm_y = clamp_f(dy / GROUND_H, 0.0f, 1.0f);
+        float norm_y = clamp_f(dy / c->ground_h, 0.0f, 1.0f);
         float road_cx = road_center_x(c, 1.0f - norm_y);
-        float fog = depth_fog(z);
+        float z_norm = z * c->w_scale;
+        float fog = depth_fog(z_norm);
 
         /* Lock tree biome at row birth time so trees never morph mid-scroll */
         float row_t = (float)row_id * (spacing / TRAVEL_SPEED);
@@ -885,8 +926,8 @@ static void draw_trees(const FrameCtx *c) {
             float lateral = 1.55f + hash_f(seed + 1u) * 1.45f;
             float size_var = 0.80f + hash_f(seed + 2u) * 0.45f;
 
-            int sx = (int)(road_cx + (float)side * lateral * dy * 0.91575f);
-            int tree_h = (int)(c->tree_growth * size_var * (54.0f / (z * 0.42f + 0.55f)));
+            int sx = (int)(road_cx + (float)side * lateral * dy * tree_x_k);
+            int tree_h = (int)(c->tree_growth * size_var * (54.0f * c->w_scale / (z_norm * 0.42f + 0.55f)));
 
             if (rc > 0.5f) {
                 draw_palm(sx, sy, tree_h, fog, c->fog_r, c->fog_g, c->fog_b);
@@ -897,42 +938,49 @@ static void draw_trees(const FrameCtx *c) {
     }
 }
 
-/* --- 8. Gentle drifting alpine snow (Alpine biome) --- */
+/* --- Gentle drifting alpine snow (Alpine biome) --- */
 
 static void draw_snow(const FrameCtx *c) {
     if (c->w_alp <= 0.01f) return;
 
     for (int i = 0; i < NUM_SNOW; i++) {
         uint32_t id = (uint32_t)(i + 53) * 7u;
-        float x0 = hash_f(id) * (float)W;
-        float y0 = hash_f(id + 1u) * (float)H;
+        float x0 = hash_f(id) * (float)c->w;
+        float y0 = hash_f(id + 1u) * (float)c->h;
         float spd = 18.0f + hash_f(id + 2u) * 26.0f;
         float drift = fast_sin(c->t * 1.2f + hash_f(id + 3u) * 6.283f) * 14.0f;
 
-        int sx = (int)wrap_f(x0 + drift - c->t * 12.0f, (float)W);
-        int sy = (int)wrap_f(y0 + c->t * spd,           (float)H);
+        int sx = (int)wrap_f(x0 + drift - c->t * 12.0f, (float)c->w);
+        int sy = (int)wrap_f(y0 + c->t * spd,           (float)c->h);
 
         float a = (0.40f + 0.35f * hash_f(id + 4u)) * c->w_alp;
         blend_alpha(sx, sy, 210, 240, 255, a);
     }
 }
 
-/* --- 9. Retro-futuristic flying hover-glider (rear 3rd-person view) --- */
+/* --- Retro-futuristic flying hover-glider (rear 3rd-person view) --- */
 
 static void draw_vehicle(const FrameCtx *c) {
     float enter = c->ship_enter;
     if (enter <= 0.001f) return;
 
     float bob = fast_sin(c->t * 2.5f) * 2.2f;
-    float cx_f = (float)(W / 2) + c->curve * 15.0f + fast_sin(c->t * 0.85f) * 5.0f + c->steer * 24.0f;
-    float cy_f = lerp_f((float)(H + 24), 148.0f, enter) + bob;
+    float steer_scale = lerp_f(0.75f, 1.0f, c->w_scale);
+    float raw_dx = (c->curve * 15.0f + fast_sin(c->t * 0.85f) * 5.0f) * c->w_scale
+                 + c->steer * 24.0f * steer_scale;
+    float max_dx = (float)(c->w / 2) - 22.0f;
+    if (max_dx < 8.0f) max_dx = 8.0f;
+
+    float ship_target_y = (float)c->horizon + c->ground_h * (44.0f / BASE_GROUND_H);
+    float cx_f = (float)(c->w / 2) + clamp_f(raw_dx, -max_dx, max_dx);
+    float cy_f = lerp_f((float)(c->h + 24), ship_target_y, enter) + bob;
 
     int cx = (int)cx_f;
     int cy = (int)cy_f;
     float bank = c->curve * 0.24f + c->steer * 0.16f;
 
-    /* 1. Soft ground shadow underneath the craft */
-    int shadow_y = (int)lerp_f((float)(H + 28), 167.0f, enter);
+    /* Soft ground shadow underneath the craft */
+    int shadow_y = (int)lerp_f((float)(c->h + 28), ship_target_y + 19.0f, enter);
     int shadow_w = (int)(17.0f - bob * 0.5f);
     for (int dy = -2; dy <= 2; dy++) {
         int row_w = shadow_w - (dy < 0 ? -dy : dy) * 4;
@@ -941,7 +989,7 @@ static void draw_vehicle(const FrameCtx *c) {
         }
     }
 
-    /* 2. Soft aerodynamic wingtip contrails curving with flight path */
+    /* Soft aerodynamic wingtip contrails curving with flight path */
     for (int side = -1; side <= 1; side += 2) {
         float tip_x = cx_f + (float)(side * 19);
         float tip_y = cy_f + 4.5f + (float)(side * 19) * bank;
@@ -958,7 +1006,7 @@ static void draw_vehicle(const FrameCtx *c) {
         }
     }
 
-    /* 3. Swept delta wings with gentle banking tilt */
+    /* Swept delta wings with gentle banking tilt */
     for (int dx = -20; dx <= 20; dx++) {
         int adx = dx < 0 ? -dx : dx;
         int tilt_y = (int)((float)dx * bank);
@@ -979,7 +1027,7 @@ static void draw_vehicle(const FrameCtx *c) {
         }
     }
 
-    /* 4. Central fuselage body */
+    /* Central fuselage body */
     for (int dy = -5; dy <= 4; dy++) {
         int hw = (dy < 0) ? (6 + dy) : (7 - dy / 2);
         if (hw < 2) hw = 2;
@@ -995,7 +1043,7 @@ static void draw_vehicle(const FrameCtx *c) {
         }
     }
 
-    /* 5. Glossy cockpit canopy */
+    /* Glossy cockpit canopy */
     for (int dy = -4; dy <= -1; dy++) {
         int hw = (dy == -4) ? 2 : 3;
         for (int dx = -hw; dx <= hw; dx++) {
@@ -1005,7 +1053,7 @@ static void draw_vehicle(const FrameCtx *c) {
         }
     }
 
-    /* 6. Twin rear ion thrusters with steady glow */
+    /* Twin rear ion thrusters with steady glow */
     float abs_steer = c->steer < 0.0f ? -c->steer : c->steer;
     float pulse = (0.88f + 0.12f * fast_sin(c->t * 7.5f)) * (1.0f + abs_steer * 0.12f);
     for (int side = -1; side <= 1; side += 2) {
@@ -1030,7 +1078,22 @@ static void draw_vehicle(const FrameCtx *c) {
 
 /* --- Main continuous multi-biome journey pipeline --- */
 
-static void init_frame_ctx(float t, float steer, FrameCtx *c) {
+static void init_frame_ctx(float t, float steer, int w, int h, FrameCtx *c) {
+    if (w < 64 || h < 64 || w > MAX_W || h > MAX_H || w * h > MAX_PIXELS) {
+        w = BASE_W;
+        h = BASE_H;
+    }
+    fb_w = w;
+    fb_h = h;
+
+    c->w           = w;
+    c->h           = h;
+    c->horizon     = (h * BASE_HORIZON + BASE_H / 2) / BASE_H;
+    c->ground_h    = (float)(h - c->horizon);
+    c->w_scale     = (float)w / (float)BASE_W;
+    c->sky_scale   = (float)c->horizon / (float)BASE_HORIZON;
+    c->cam_scale   = (c->ground_h / BASE_GROUND_H) / c->w_scale;
+
     c->t           = t;
     c->steer       = clamp_f(steer, -1.0f, 1.0f);
     c->ship_enter  = smoothstep(0.0f, 2.6f, t);
@@ -1042,16 +1105,16 @@ static void init_frame_ctx(float t, float steer, FrameCtx *c) {
 
     c->curve       = c->world_vis * (fast_sin(t * 0.24f) * 1.0f + fast_sin(t * 0.11f + 1.1f) * 0.55f);
     c->curve_drift = c->world_vis * (fast_sin(t * 0.11f) * 2.4f + c->steer * 0.45f);
-    c->sun_x       = 236.0f - c->curve_drift * 5.0f;
+    c->sun_x       = (float)w * 0.7375f - c->curve_drift * 5.0f * c->w_scale;
 
     c->fog_r = (int)biome_mix(c, 8.0f,  54.0f, 14.0f);
     c->fog_g = (int)biome_mix(c, 46.0f, 34.0f, 52.0f);
     c->fog_b = (int)biome_mix(c, 76.0f, 68.0f, 86.0f);
 }
 
-static void render_journey(float t, float steer) {
+static void render_journey(float t, float steer, int w, int h) {
     FrameCtx ctx;
-    init_frame_ctx(t, steer, &ctx);
+    init_frame_ctx(t, steer, w, h, &ctx);
 
     draw_sky(&ctx);
     draw_stars(&ctx);
@@ -1072,6 +1135,6 @@ uint32_t *get_fb(void) {
     return fb;
 }
 
-void render(float t, float steer) {
-    render_journey(t, steer);
+void render(float t, float steer, int w, int h) {
+    render_journey(t, steer, w, h);
 }

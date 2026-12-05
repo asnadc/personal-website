@@ -59,6 +59,9 @@
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         overflow: hidden;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
       }
 
       #screen {
@@ -213,37 +216,114 @@
           const ctx = canvas.getContext("2d");
           if (!ctx) return;
 
-          const imageData = new ImageData(
-            new Uint8ClampedArray(
-              memory.buffer,
-              get_fb(),
-              canvas.width * canvas.height * 4,
-            ),
-            canvas.width,
-            canvas.height,
-          );
+          const fbPtr = get_fb();
+          let fbW = 320;
+          let fbH = 180;
+          let imageData = null;
+
+          const updateSize = () => {
+            const aspect = (innerWidth || 1) / (innerHeight || 1);
+            let w = 320;
+            let h = 180;
+            if (aspect < 320 / 180) {
+              w = Math.max(180, Math.min(320, Math.round(Math.sqrt(57600 * aspect))));
+              h = Math.round(w / aspect);
+              if (h > 420) {
+                h = 420;
+                w = Math.max(64, Math.min(320, Math.round(h * aspect)));
+              }
+              w &= ~1;
+              h &= ~1;
+            }
+            if (imageData && w === fbW && h === fbH) return;
+            fbW = w;
+            fbH = h;
+            canvas.width = fbW;
+            canvas.height = fbH;
+            imageData = new ImageData(
+              new Uint8ClampedArray(memory.buffer, fbPtr, fbW * fbH * 4),
+              fbW,
+              fbH,
+            );
+          };
+
+          updateSize();
 
           let rafId = 0;
           let lastTime = 0;
           let elapsed = 0;
           let steer = 0;
           let targetSteer = 0;
-          let idleTime = 0;
 
-          const setTargetFromX = (clientX) => {
-            const norm = (clientX / (innerWidth || 1)) * 2 - 1;
-            targetSteer = Math.max(-1, Math.min(1, norm));
-            idleTime = 0;
-          };
+          let keyLeft = false;
+          let keyRight = false;
+          let dragId = null;
+          let dragStartX = 0;
+          let dragStartSteer = 0;
+
+          const clampSteer = (v) => Math.max(-1, Math.min(1, v));
 
           const resetSteer = () => {
+            keyLeft = false;
+            keyRight = false;
+            dragId = null;
             targetSteer = 0;
           };
 
-          addEventListener("pointermove", (e) => setTargetFromX(e.clientX), {
-            passive: true,
+          const endDrag = (e) => {
+            if (dragId === e.pointerId) {
+              dragId = null;
+              if (!keyLeft && !keyRight) targetSteer = 0;
+            }
+          };
+
+          addEventListener("resize", updateSize, { passive: true });
+
+          // Relative horizontal drag steering for both mouse and touch
+          addEventListener(
+            "pointerdown",
+            (e) => {
+              if (dragId !== null) return;
+              if (e.pointerType === "mouse" && e.button !== 0) return;
+              if (e.target && e.target.closest && e.target.closest("a")) return;
+              dragId = e.pointerId;
+              dragStartX = e.clientX;
+              dragStartSteer = steer;
+            },
+            { passive: true },
+          );
+
+          addEventListener(
+            "pointermove",
+            (e) => {
+              if (dragId !== e.pointerId) return;
+              if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+                endDrag(e);
+                return;
+              }
+              const span = Math.max(120, (innerWidth || 320) * 0.45);
+              targetSteer = clampSteer(
+                dragStartSteer + (e.clientX - dragStartX) / span,
+              );
+            },
+            { passive: true },
+          );
+
+          addEventListener("pointerup", endDrag, { passive: true });
+          addEventListener("pointercancel", endDrag, { passive: true });
+
+          // Gradual desktop arrow-key steering
+          addEventListener("keydown", (e) => {
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
+            if (e.key === "ArrowLeft") keyLeft = true;
+            else if (e.key === "ArrowRight") keyRight = true;
           });
-          addEventListener("pointerleave", resetSteer, { passive: true });
+
+          addEventListener("keyup", (e) => {
+            if (e.key === "ArrowLeft") keyLeft = false;
+            else if (e.key === "ArrowRight") keyRight = false;
+          });
+
           addEventListener("blur", resetSteer);
 
           const stop = () => {
@@ -261,12 +341,17 @@
             lastTime = now;
             elapsed += dt;
 
-            idleTime += dt;
-            if (idleTime > 2.5) targetSteer = 0;
+            const keyDir = (keyRight ? 1 : 0) - (keyLeft ? 1 : 0);
+            if (keyDir !== 0) {
+              targetSteer = clampSteer(targetSteer + keyDir * dt * 1.6);
+            } else if (dragId === null) {
+              targetSteer = 0;
+            }
+
             steer += (targetSteer - steer) * Math.min(1, dt * 4.5);
             if (Math.abs(steer) < 0.0005 && targetSteer === 0) steer = 0;
 
-            render(elapsed, steer);
+            render(elapsed, steer, fbW, fbH);
             ctx.putImageData(imageData, 0, 0);
             rafId = requestAnimationFrame(frame);
           };
