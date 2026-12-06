@@ -4,6 +4,8 @@
 *.o
 *.bc
 *.map
+*.tmp.*
+*.opt.*
 
 # Clang / LSP cache
 .cache/
