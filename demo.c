@@ -18,6 +18,7 @@
 
 #define CYCLE_LEN 45.0f
 #define TRAVEL_SPEED 3.8f
+#define BLOCK_SPACING 2.45f
 
 /* Freestanding memory primitives (kept by LTO only if LLVM emits calls) */
 void *memcpy(void *dst, const void *src, size_t n) {
@@ -731,7 +732,7 @@ static void draw_birds(const FrameCtx *c) {
     }
 }
 
-/* --- Curving perspective ground: cyber grid -> Valley / Coast / Alpine --- */
+/* --- Curving perspective ground: cyber grid -> synchronized urban street grid --- */
 
 static void draw_ground(const FrameCtx *c) {
     float sway = fast_sin(c->t * 0.4f) * 1.4f * (1.0f - c->world_vis);
@@ -772,22 +773,45 @@ static void draw_ground(const FrameCtx *c) {
         int cz = floor_i(gz);
         int band = (floor_i(gz * 0.65f) & 1);
 
-        /* Row-invariant biome surface colors */
+        /* Cross-street coordinates synchronized with draw_urban_blocks() */
+        float block_f = (gz - 0.55f) * (1.0f / BLOCK_SPACING);
+        int block_row = floor_i(block_f);
+        float block_frac = block_f - (float)block_row;
+        int dist_mod = (block_row + 1) % 6;
+        if (dist_mod < 0) dist_mod += 6;
+        int is_cross_major = (dist_mod == 0) && (block_frac > 0.36f && block_frac < 0.72f);
+        int is_cross_minor = !is_cross_major && ((block_row & 1) == 0)
+                           && (block_frac > 0.45f && block_frac < 0.63f);
+        int is_cross_road  = is_cross_major || is_cross_minor;
+        int is_cross_mark  = is_cross_major && (block_frac > 0.52f && block_frac < 0.56f);
+
+        /* Row-invariant highway & synchronized city surface palettes */
         float road_r = biome_mix(c, band ? 10.0f : 8.0f,  band ? 24.0f : 20.0f, band ? 26.0f : 22.0f);
         float road_g = biome_mix(c, band ? 24.0f : 20.0f, band ? 20.0f : 17.0f, band ? 42.0f : 36.0f);
         float road_b = biome_mix(c, band ? 44.0f : 38.0f, band ? 38.0f : 33.0f, band ? 64.0f : 56.0f);
 
-        float vr = band ? 5.0f   : 3.0f;
-        float vg = band ? 34.0f  : 26.0f;
-        float vb = band ? 42.0f  : 36.0f;
+        /* Urban street tarmac (Valley), coastal avenue (Coast), heated service track (Alpine) */
+        float st_r = biome_mix(c, band ? 7.0f  : 5.0f,  band ? 20.0f : 17.0f, band ? 24.0f : 20.0f);
+        float st_g = biome_mix(c, band ? 18.0f : 15.0f, band ? 16.0f : 13.0f, band ? 40.0f : 35.0f);
+        float st_b = biome_mix(c, band ? 35.0f : 30.0f, band ? 32.0f : 28.0f, band ? 62.0f : 54.0f);
 
-        float ar = band ? 95.0f  : 80.0f;
-        float ag = band ? 132.0f : 114.0f;
-        float ab = band ? 164.0f : 146.0f;
+        /* Sidewalk / promenade curb bordering the highway */
+        float sw_r = biome_mix(c, band ? 16.0f : 13.0f, band ? 44.0f : 38.0f, band ? 68.0f : 58.0f);
+        float sw_g = biome_mix(c, band ? 36.0f : 30.0f, band ? 30.0f : 25.0f, band ? 98.0f : 86.0f);
+        float sw_b = biome_mix(c, band ? 58.0f : 50.0f, band ? 48.0f : 42.0f, band ? 128.0f : 114.0f);
 
-        float sand_r = band ? 38.0f : 30.0f;
-        float sand_g = band ? 28.0f : 22.0f;
-        float sand_b = band ? 42.0f : 34.0f;
+        /* Building lot / urban plaza slabs (subtle tonal contrast vs. streets) */
+        float lot_v_r = band ? 11.0f : 9.0f;
+        float lot_v_g = band ? 28.0f : 23.0f;
+        float lot_v_b = band ? 46.0f : 40.0f;
+
+        float lot_c_r = band ? 36.0f : 30.0f;
+        float lot_c_g = band ? 26.0f : 21.0f;
+        float lot_c_b = band ? 42.0f : 35.0f;
+
+        float lot_a_r = band ? 88.0f  : 76.0f;
+        float lot_a_g = band ? 124.0f : 108.0f;
+        float lot_a_b = band ? 156.0f : 140.0f;
 
         float wave_row = has_coast ? fast_sin(depth * 2.4f - c->t * 2.2f) : 0.0f;
         float foam = 0.6f + 0.4f * wave_row;
@@ -800,6 +824,7 @@ static void draw_ground(const FrameCtx *c) {
         int hg_add_b = (int)(hglow * hgb);
 
         float sun_spec_k = (0.0022f + norm_y * 0.004f) / (c->w_scale * c->w_scale);
+        float lane_k = 0.42f * fog;
 
         int scan = (y & 1) ? 7 : 8;
         const int8_t *bayer_row = BAYER[y & 3];
@@ -825,13 +850,51 @@ static void draw_ground(const FrameCtx *c) {
                     sb += dash_tint_b * fog;
                 }
             } else {
-                float csr = 0.0f, csg = 0.0f, csb = 0.0f;
-                if (has_coast) {
-                    if (wx < 0.0f) {
-                        csr = sand_r;
-                        csg = sand_g;
-                        csb = sand_b;
-                    } else if (wx < 1.38f) {
+                /* Land-side synchronized urban street grid (frontage, mid, outer avenues + cross-streets) */
+                float lr, lg, lb;
+                if (awx < 1.38f) {
+                    /* Raised curb & pedestrian promenade */
+                    lr = sw_r;
+                    lg = sw_g;
+                    lb = sw_b;
+                    if (awx < 1.20f) {
+                        lr += dash_tint_r * 0.25f * fog;
+                        lg += dash_tint_g * 0.25f * fog;
+                        lb += dash_tint_b * 0.25f * fog;
+                    }
+                } else {
+                    int is_par_road = (awx < 1.60f)
+                                   || (awx > 2.52f && awx < 2.82f)
+                                   || (awx > 4.28f && awx < 4.62f);
+
+                    if (is_par_road || is_cross_road) {
+                        lr = st_r;
+                        lg = st_g;
+                        lb = st_b;
+
+                        /* Subtle dashed lane guides along parallel avenues & major cross-avenues */
+                        int par_dash = band && (
+                            (awx > 2.64f && awx < 2.70f) ||
+                            (awx > 4.42f && awx < 4.48f)
+                        );
+                        int cross_dash = is_cross_mark && !is_par_road && ((floor_i(awx * 3.0f) & 1) == 0);
+                        if (par_dash || cross_dash) {
+                            lr += dash_tint_r * lane_k;
+                            lg += dash_tint_g * lane_k;
+                            lb += dash_tint_b * lane_k;
+                        }
+                    } else {
+                        /* Urban building lot / plaza pad */
+                        lr = c->w_val * lot_v_r + c->w_coast * lot_c_r + c->w_alp * lot_a_r;
+                        lg = c->w_val * lot_v_g + c->w_coast * lot_c_g + c->w_alp * lot_a_g;
+                        lb = c->w_val * lot_v_b + c->w_coast * lot_c_b + c->w_alp * lot_a_b;
+                    }
+                }
+
+                /* On Sunset Coast right side, blend smoothly into shoreline foam & shimmering ocean */
+                if (has_coast && wx > 0.0f) {
+                    float csr, csg, csb;
+                    if (wx < 1.38f) {
                         csr = foam_r;
                         csg = foam_g;
                         csb = foam_b;
@@ -845,11 +908,14 @@ static void draw_ground(const FrameCtx *c) {
                         csg = 22.0f + sun_spec * (85.0f + sparkle * 50.0f) + (rip * 0.5f + 0.5f) * 8.0f;
                         csb = 54.0f + sun_spec * 45.0f + (rip * 0.5f + 0.5f) * 18.0f;
                     }
+                    sr = lerp_f(lr, csr, c->w_coast);
+                    sg = lerp_f(lg, csg, c->w_coast);
+                    sb = lerp_f(lb, csb, c->w_coast);
+                } else {
+                    sr = lr;
+                    sg = lg;
+                    sb = lb;
                 }
-
-                sr = c->w_val * vr + c->w_coast * csr + c->w_alp * ar;
-                sg = c->w_val * vg + c->w_coast * csg + c->w_alp * ag;
-                sb = c->w_val * vb + c->w_coast * csb + c->w_alp * ab;
             }
 
             int br, bg, bb;
@@ -1342,9 +1408,8 @@ static void draw_urban_blocks(const FrameCtx *c) {
         1
     };
 
-    const float spacing = 2.45f;
     float travel = c->t * TRAVEL_SPEED;
-    int base_row = floor_i(travel / spacing);
+    int base_row = floor_i(travel / BLOCK_SPACING);
     float depth_k = 26.0f * c->cam_scale;
     float x_k = 0.91575f / c->cam_scale;
 
@@ -1354,7 +1419,7 @@ static void draw_urban_blocks(const FrameCtx *c) {
         /* Skip initial rows so city blocks emerge smoothly from horizon fog after intro */
         if (row_id < 7) continue;
 
-        float z = (float)row_id * spacing - travel + 0.55f;
+        float z = (float)row_id * BLOCK_SPACING - travel + 0.55f;
         if (z < 0.34f) continue;
 
         float dy = depth_k / z;
@@ -1368,7 +1433,7 @@ static void draw_urban_blocks(const FrameCtx *c) {
         if (fog < 0.025f) continue;
 
         /* Lock biome and urban district at row birth time (zero morphing or sinking) */
-        float row_t = (float)row_id * (spacing / TRAVEL_SPEED);
+        float row_t = (float)row_id * (BLOCK_SPACING / TRAVEL_SPEED);
         float rv, rc, ra;
         get_biomes(row_t, &rv, &rc, &ra);
 
@@ -1387,7 +1452,7 @@ static void draw_urban_blocks(const FrameCtx *c) {
             uint32_t dist_h = hash_u32((uint32_t)(district_id * 97 + (side < 0 ? 13 : 29)));
             int zone = (int)(dist_h % 3u); /* 0=Downtown, 1=Civic Campus, 2=Industrial */
 
-            /* Precompute the 3 lateral tiers so inter-building skybridges align cleanly */
+            /* Precompute the 3 lateral tiers aligned to the ground street grid */
             TierSlot slots[3];
             for (int tier = 0; tier < 3; tier++) {
                 slots[tier].present = 0;
@@ -1415,10 +1480,10 @@ static void draw_urban_blocks(const FrameCtx *c) {
 
                 float w_u, h_u;
                 if (tier == 0) {
-                    w_u = 0.44f + hash_f(seed + 2u) * 0.28f;
+                    w_u = 0.38f + hash_f(seed + 2u) * 0.20f;
                     h_u = (zone == 0 ? 0.72f : 0.52f) + hash_f(seed + 3u) * 0.55f;
                 } else if (tier == 1) {
-                    w_u = 0.50f + hash_f(seed + 2u) * 0.34f;
+                    w_u = 0.48f + hash_f(seed + 2u) * 0.30f;
                     h_u = (zone == 1 ? 1.15f : 1.55f) + hash_f(seed + 3u) * 1.25f;
                 } else {
                     w_u = 0.78f + hash_f(seed + 2u) * 0.52f;
@@ -1431,8 +1496,8 @@ static void draw_urban_blocks(const FrameCtx *c) {
                 if (hw < 1) hw = 1;
                 if (bh < 3) continue;
 
-                float lat_min = (tier == 0) ? 1.85f : (tier == 1 ? 3.05f : 4.85f);
-                float lat_rng = (tier == 0) ? 0.38f : (tier == 1 ? 0.85f : 1.85f);
+                float lat_min = (tier == 0) ? 1.92f : (tier == 1 ? 3.18f : 5.05f);
+                float lat_rng = (tier == 0) ? 0.28f : (tier == 1 ? 0.68f : 1.65f);
                 float lateral = lat_min + hash_f(seed + 1u) * lat_rng;
 
                 slots[tier].present   = 1;
