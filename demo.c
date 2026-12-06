@@ -5,10 +5,11 @@
 #define BASE_H 180
 #define BASE_HORIZON 104
 #define BASE_GROUND_H ((float)(BASE_H - BASE_HORIZON))
+#define BASE_PIXELS (BASE_W * BASE_H)
 
 #define MAX_W 320
 #define MAX_H 420
-#define MAX_PIXELS 81920
+#define MAX_PIXELS 65536
 
 #define NUM_STARS 150
 #define NUM_BLOCK_ROWS 15
@@ -19,6 +20,10 @@
 #define CYCLE_LEN 45.0f
 #define TRAVEL_SPEED 3.8f
 #define BLOCK_SPACING 2.45f
+#define DEPTH_BASE 26.0f
+#define GROUND_X_SCALE 0.042f
+#define BLOCK_X_SCALE (1.0f / (DEPTH_BASE * GROUND_X_SCALE))
+#define MIN_FRAME_DT 0.014f
 
 /* Freestanding memory primitives (kept by LTO only if LLVM emits calls) */
 void *memcpy(void * restrict dst, const void * restrict src, size_t n) {
@@ -37,9 +42,12 @@ void *memset(void *dst, int v, size_t n) {
 static uint32_t fb[MAX_PIXELS];
 static int fb_w = BASE_W;
 static int fb_h = BASE_H;
+static int fb_ready = 0;
 
 /* Persistent simulation and input state */
 static float elapsed = 0.0f;
+static float frame_accum = 0.0f;
+static int has_rendered = 0;
 static float steer = 0.0f;
 static float target_steer = 0.0f;
 static int key_left = 0;
@@ -148,7 +156,7 @@ static float smoothstep(float edge0, float edge1, float x) {
 }
 
 static float sqrt_f(float x) {
-    if (x <= 0.0f) return 0.0f;
+    if (!(x > 0.0f)) return 0.0f;
     float g = (x > 1.0f) ? (x * 0.5f) : 1.0f;
     for (int i = 0; i < 16; i++) {
         g = 0.5f * (g + x / g);
@@ -420,6 +428,13 @@ static void draw_aurora(const FrameCtx *c) {
     float band1_hi = 26.0f * sy;
     float band2_lo = 10.0f * sy;
     float band2_hi = 22.0f * sy;
+    float inv_b1_lo = 1.0f / band1_lo;
+    float inv_b1_hi = 1.0f / band1_hi;
+    float inv_b2_lo = 1.0f / band2_lo;
+    float inv_b2_hi = 1.0f / band2_hi;
+    float alp_b2 = 55.0f * c->w_alp;
+    int y_limit = c->horizon - 12;
+    if (y_limit <= 6) return;
 
     for (int x = 0; x < c->w; x++) {
         float fx = (float)x * 0.025f;
@@ -429,31 +444,33 @@ static void draw_aurora(const FrameCtx *c) {
 
         float base_y1 = 30.0f * sy + wave1;
         float base_y2 = 46.0f * sy + wave2;
-        float shimmer = 0.65f + 0.35f * fast_sin(fx * 4.5f + c->t * 0.7f);
+        float shimmer_alp = (0.65f + 0.35f * fast_sin(fx * 4.5f + c->t * 0.7f)) * c->w_alp;
 
         int y_min = floor_i((base_y1 - band1_lo < base_y2 - band2_lo)
                             ? (base_y1 - band1_lo) : (base_y2 - band2_lo));
         int y_max = floor_i((base_y1 + band1_hi > base_y2 + band2_hi)
                             ? (base_y1 + band1_hi) : (base_y2 + band2_hi)) + 1;
         if (y_min < 6) y_min = 6;
-        if (y_max > c->horizon - 12) y_max = c->horizon - 12;
+        if (y_max > y_limit) y_max = y_limit;
 
-        for (int y = y_min; y < y_max; y++) {
+        uint32_t *dst = &fb[y_min * c->w + x];
+        for (int y = y_min; y < y_max; y++, dst += c->w) {
             float d1 = (float)y - base_y1;
             float d2 = (float)y - base_y2;
 
             float a1 = (d1 > -band1_lo && d1 < band1_hi)
-                ? (1.0f - (d1 < 0.0f ? -d1 / band1_lo : d1 / band1_hi)) : 0.0f;
+                ? (1.0f - (d1 < 0.0f ? -d1 * inv_b1_lo : d1 * inv_b1_hi)) : 0.0f;
             float a2 = (d2 > -band2_lo && d2 < band2_hi)
-                ? (1.0f - (d2 < 0.0f ? -d2 / band2_lo : d2 / band2_hi)) : 0.0f;
+                ? (1.0f - (d2 < 0.0f ? -d2 * inv_b2_lo : d2 * inv_b2_hi)) : 0.0f;
 
-            float intensity = (a1 * a1 * 0.75f + a2 * a2 * 0.55f) * shimmer * c->w_alp;
+            float intensity = (a1 * a1 * 0.75f + a2 * a2 * 0.55f) * shimmer_alp;
             if (intensity <= 0.02f) continue;
 
-            int ar = (int)(18.0f * intensity);
-            int ag = (int)(155.0f * intensity);
-            int ab = (int)(135.0f * intensity + a2 * 55.0f * c->w_alp);
-            blend_add(x, y, ar, ag, ab);
+            uint32_t p = *dst;
+            int r = (int)(p & 0xFFu) + (int)(18.0f * intensity);
+            int g = (int)((p >> 8) & 0xFFu) + (int)(155.0f * intensity);
+            int b = (int)((p >> 16) & 0xFFu) + (int)(135.0f * intensity + a2 * alp_b2);
+            *dst = rgba(r, g, b);
         }
     }
 }
@@ -660,18 +677,32 @@ static void prepare_ridge_colors(const FrameCtx *c, const RidgeStyle *st, RidgeC
 
 static void draw_mountain_span(const FrameCtx *c, int x, int top_y, int y_end,
                                float denom, const RidgeColors *rc) {
-    for (int y = top_y; y <= y_end; y++) {
-        float k = (float)(y - top_y) / denom;
-        float snow = c->w_alp * (1.0f - smoothstep(rc->snow_lo, rc->snow_hi, k)) * rc->snow_mult;
+    int y_start = top_y < 0 ? 0 : top_y;
+    if (y_end >= c->h) y_end = c->h - 1;
+    if (y_start > y_end) return;
 
+    float inv_denom = 1.0f / denom;
+    float snow_k = c->w_alp * rc->snow_mult;
+    int has_snow = (snow_k > 0.005f);
+    uint32_t *dst = &fb[y_start * c->w + x];
+
+    for (int y = y_start; y <= y_end; y++, dst += c->w) {
+        float k = (float)(y - top_y) * inv_denom;
         float r = rc->r0 + k * rc->rk;
         float g = rc->g0 + k * rc->gk;
         float b = rc->b0 + k * rc->bk;
 
-        put_px(x, y,
-               (int)lerp_f(r, rc->snow_r, snow),
-               (int)lerp_f(g, rc->snow_g, snow),
-               (int)lerp_f(b, rc->snow_b, snow));
+        if (has_snow) {
+            float snow = snow_k * (1.0f - smoothstep(rc->snow_lo, rc->snow_hi, k));
+            r = lerp_f(r, rc->snow_r, snow);
+            g = lerp_f(g, rc->snow_g, snow);
+            b = lerp_f(b, rc->snow_b, snow);
+        }
+
+        int scan = (y & 1) ? 7 : 8;
+        *dst = rgba(apply_scan((int)r, scan),
+                    apply_scan((int)g, scan),
+                    apply_scan((int)b, scan));
     }
 }
 
@@ -902,12 +933,16 @@ static void draw_ground(const FrameCtx *c) {
 
     int blend_cyber = (c->world_vis < 1.0f);
     int has_coast   = (c->w_coast > 0.0f);
-    float depth_k   = 26.0f * c->cam_scale;
+    float depth_k   = DEPTH_BASE * c->cam_scale;
     float hglow_k   = 0.20f * (BASE_GROUND_H / c->ground_h);
+    float inv_gnd_h = 1.0f / c->ground_h;
+    float inv_ws2   = 1.0f / (c->w_scale * c->w_scale);
+    float rip_amp   = 7.0f * c->w_scale;
+    float ocean_t   = c->t * 2.4f;
 
     for (int y = c->horizon + 1; y < c->h; y++) {
         float dy = (float)(y - c->horizon);
-        float norm_y = dy / c->ground_h;
+        float norm_y = dy * inv_gnd_h;
         float inv_y = 1.0f - norm_y;
         float depth = depth_k / dy;
         float fog = depth_fog(depth * c->w_scale);
@@ -916,9 +951,9 @@ static void draw_ground(const FrameCtx *c) {
         float road_cx = road_center_x(c, inv_y);
 
         float gz = depth + travel;
-        float fz = gz - (float)floor_i(gz);
-        int z_line = (fz < 0.08f || fz > 0.92f);
         int cz = floor_i(gz);
+        float fz = gz - (float)cz;
+        int z_line = (fz < 0.08f || fz > 0.92f);
         int band = (floor_i(gz * 0.65f) & 1);
 
         /* Cross-street coordinates synchronized with draw_urban_blocks() */
@@ -953,18 +988,37 @@ static void draw_ground(const FrameCtx *c) {
         float lot_g = biome_mix(c, band ? 28.0f : 23.0f, band ? 26.0f : 21.0f, band ? 124.0f : 108.0f);
         float lot_b = biome_mix(c, band ? 46.0f : 40.0f, band ? 42.0f : 35.0f, band ? 156.0f : 140.0f);
 
+        /* Row-invariant fog-scaled road and lane markings */
+        float edge_r = edge_tint_r * fog;
+        float edge_g = edge_tint_g * fog;
+        float edge_b = edge_tint_b * fog;
+        float dash_r = dash_tint_r * fog;
+        float dash_g = dash_tint_g * fog;
+        float dash_b = dash_tint_b * fog;
+        float curb_r = dash_r * 0.25f;
+        float curb_g = dash_g * 0.25f;
+        float curb_b = dash_b * 0.25f;
+        float lane_r = dash_r * 0.42f;
+        float lane_g = dash_g * 0.42f;
+        float lane_b = dash_b * 0.42f;
+        float cyb_r  = 20.0f  * fog;
+        float cyb_g  = 165.0f * fog;
+        float cyb_b  = 225.0f * fog;
+
         float wave_row = has_coast ? fast_sin(depth * 2.4f - c->t * 2.2f) : 0.0f;
         float foam = 0.6f + 0.4f * wave_row;
         float foam_r = 65.0f + foam * 55.0f;
         float foam_g = 75.0f + foam * 65.0f;
         float foam_b = 95.0f + foam * 65.0f;
+        float ocean_phase = depth * 2.1f - ocean_t;
 
         int hg_add_r = (int)(hglow * hgr);
         int hg_add_g = (int)(hglow * hgg);
         int hg_add_b = (int)(hglow * hgb);
 
-        float sun_spec_k = (0.0022f + norm_y * 0.004f) / (c->w_scale * c->w_scale);
-        float lane_k = 0.42f * fog;
+        float sun_spec_k = (0.0022f + norm_y * 0.004f) * inv_ws2;
+        float wx_step = depth * GROUND_X_SCALE;
+        float wx = -road_cx * wx_step + sway;
 
         int scan = (y & 1) ? 7 : 8;
         const int8_t *bayer_row = BAYER[y & 3];
@@ -974,8 +1028,7 @@ static void draw_ground(const FrameCtx *c) {
         }
         uint32_t *row = &fb[y * c->w];
 
-        for (int x = 0; x < c->w; x++) {
-            float wx = ((float)x - road_cx) * depth * 0.042f + sway;
+        for (int x = 0; x < c->w; x++, wx += wx_step) {
             float awx = wx < 0.0f ? -wx : wx;
             float sr, sg, sb;
 
@@ -985,13 +1038,13 @@ static void draw_ground(const FrameCtx *c) {
                 sb = road_b;
 
                 if (awx > 1.02f) {
-                    sr += edge_tint_r * fog;
-                    sg += edge_tint_g * fog;
-                    sb += edge_tint_b * fog;
+                    sr += edge_r;
+                    sg += edge_g;
+                    sb += edge_b;
                 } else if (awx < 0.055f && band) {
-                    sr += dash_tint_r * fog;
-                    sg += dash_tint_g * fog;
-                    sb += dash_tint_b * fog;
+                    sr += dash_r;
+                    sg += dash_g;
+                    sb += dash_b;
                 }
             } else {
                 /* Land-side synchronized urban street grid (frontage, mid, outer avenues + cross-streets) */
@@ -1002,9 +1055,9 @@ static void draw_ground(const FrameCtx *c) {
                     lg = sw_g;
                     lb = sw_b;
                     if (awx < 1.20f) {
-                        lr += dash_tint_r * 0.25f * fog;
-                        lg += dash_tint_g * 0.25f * fog;
-                        lb += dash_tint_b * 0.25f * fog;
+                        lr += curb_r;
+                        lg += curb_g;
+                        lb += curb_b;
                     }
                 } else {
                     int is_par_road = (awx < 1.60f)
@@ -1021,11 +1074,11 @@ static void draw_ground(const FrameCtx *c) {
                             (awx > 2.64f && awx < 2.70f) ||
                             (awx > 4.42f && awx < 4.48f)
                         );
-                        int cross_dash = is_cross_mark && !is_par_road && ((floor_i(awx * 3.0f) & 1) == 0);
+                        int cross_dash = is_cross_mark && !is_par_road && (((int)(awx * 3.0f) & 1) == 0);
                         if (par_dash || cross_dash) {
-                            lr += dash_tint_r * lane_k;
-                            lg += dash_tint_g * lane_k;
-                            lb += dash_tint_b * lane_k;
+                            lr += lane_r;
+                            lg += lane_g;
+                            lb += lane_b;
                         }
                     } else {
                         /* Urban building lot / plaza pad */
@@ -1043,14 +1096,15 @@ static void draw_ground(const FrameCtx *c) {
                         csg = foam_g;
                         csb = foam_b;
                     } else {
-                        float rip = fast_sin(wx * 1.9f + depth * 2.1f - c->t * 2.4f);
-                        float sun_dx = ((float)x - c->sun_x) + rip * 7.0f * c->w_scale;
+                        float rip = fast_sin(wx * 1.9f + ocean_phase);
+                        float sun_dx = ((float)x - c->sun_x) + rip * rip_amp;
                         float sun_spec = 1.0f / (1.0f + sun_dx * sun_dx * sun_spec_k);
                         float sparkle = (rip > 0.35f) ? (rip - 0.35f) * 1.4f : 0.0f;
+                        float rip_norm = rip * 0.5f + 0.5f;
 
                         csr = 10.0f + sun_spec * (165.0f + sparkle * 65.0f);
-                        csg = 22.0f + sun_spec * (85.0f + sparkle * 50.0f) + (rip * 0.5f + 0.5f) * 8.0f;
-                        csb = 54.0f + sun_spec * 45.0f + (rip * 0.5f + 0.5f) * 18.0f;
+                        csg = 22.0f + sun_spec * (85.0f + sparkle * 50.0f) + rip_norm * 8.0f;
+                        csb = 54.0f + sun_spec * 45.0f + rip_norm * 18.0f;
                     }
                     sr = lerp_f(lr, csr, c->w_coast);
                     sg = lerp_f(lg, csg, c->w_coast);
@@ -1064,18 +1118,18 @@ static void draw_ground(const FrameCtx *c) {
 
             int br, bg, bb;
             if (blend_cyber) {
-                float fx = wx - (float)floor_i(wx);
-                int x_line = (fx < 0.075f || fx > 0.925f);
                 int cx = floor_i(wx);
+                float fx = wx - (float)cx;
+                int x_line = (fx < 0.075f || fx > 0.925f);
                 int checker = ((cx + cz) & 1);
 
                 float cr = checker ? 3.0f  : 1.0f;
                 float cg = checker ? 18.0f : 11.0f;
                 float cb = checker ? 46.0f : 30.0f;
                 if (x_line || z_line) {
-                    cr += 20.0f  * fog;
-                    cg += 165.0f * fog;
-                    cb += 225.0f * fog;
+                    cr += cyb_r;
+                    cg += cyb_g;
+                    cb += cyb_b;
                 }
                 br = (int)lerp_f(cr, sr, c->world_vis) + hg_add_r;
                 bg = (int)lerp_f(cg, sg, c->world_vis) + hg_add_g;
@@ -1189,6 +1243,13 @@ static void draw_prism(int cx, int base_y, int bot_hw, int top_hw, int height,
         } else {
             if (x0 <= split_x - 1) draw_hline(x0, split_x - 1, y, s_r, s_g, s_b);
             draw_hline(split_x, x1, y, f_r, f_g, f_b);
+        }
+
+        /* Slanted roofline highlight or snow cap along the angled edge */
+        if (slant_h > 0 && dy < slant_h) {
+            int ex = (roof_slant > 0) ? x0 : x1;
+            if (p->snow_cap) put_px(ex, y, sn_r, sn_g, sn_b);
+            else put_px(ex, y, r_r, r_g, r_b);
         }
 
         /* Vertical bevel highlight on the road-facing corner */
@@ -1554,8 +1615,8 @@ static void draw_urban_blocks(const FrameCtx *c) {
 
     float travel = c->t * TRAVEL_SPEED;
     int base_row = floor_i(travel / BLOCK_SPACING);
-    float depth_k = 26.0f * c->cam_scale;
-    float x_k = 0.91575f / c->cam_scale;
+    float depth_k = DEPTH_BASE * c->cam_scale;
+    float x_k = BLOCK_X_SCALE / c->cam_scale;
 
     for (int i = NUM_BLOCK_ROWS - 1; i >= 0; i--) {
         int row_id = base_row + i;
@@ -1880,8 +1941,9 @@ uint32_t resize(int vw, int vh) {
     int w = BASE_W;
     int h = BASE_H;
     if (aspect < (float)BASE_W / (float)BASE_H) {
-        w = round_i(sqrt_f(57600.0f * aspect));
-        if (w < 180) w = 180;
+        /* Keep total pixel count near BASE_PIXELS on portrait displays */
+        w = round_i(sqrt_f((float)BASE_PIXELS * aspect));
+        if (w < 128) w = 128;
         if (w > MAX_W) w = MAX_W;
         h = round_i((float)w / aspect);
         if (h > MAX_H) {
@@ -1897,21 +1959,35 @@ uint32_t resize(int vw, int vh) {
         w = BASE_W;
         h = BASE_H;
     }
-    fb_w = w;
-    fb_h = h;
+    /* Absorb small mobile browser chrome height shifts without reallocating canvas */
+    if (fb_ready) {
+        int dw = w - fb_w;
+        int dh = h - fb_h;
+        if (dw < 0) dw = -dw;
+        if (dh < 0) dh = -dh;
+        if (dw <= 8 && dh <= 16) {
+            return ((uint32_t)fb_w << 16) | (uint32_t)fb_h;
+        }
+    }
+    if (w != fb_w || h != fb_h) {
+        fb_w = w;
+        fb_h = h;
+        has_rendered = 0;
+    }
+    fb_ready = 1;
     return ((uint32_t)fb_w << 16) | (uint32_t)fb_h;
 }
 
 void on_ptr(int type, int id, float x, float vw) {
     if (type == 0) {
-        if (!drag_active) {
+        if (!drag_active && x == x) {
             drag_active = 1;
             drag_id = id;
             drag_start_x = x;
             drag_start_steer = steer;
         }
     } else if (type == 1) {
-        if (drag_active && drag_id == id) {
+        if (drag_active && drag_id == id && x == x) {
             float span = (vw > 0.0f ? vw : 320.0f) * 0.45f;
             if (span < 120.0f) span = 120.0f;
             target_steer = clamp_f(drag_start_steer + (x - drag_start_x) / span, -1.0f, 1.0f);
@@ -1937,19 +2013,33 @@ void on_key(int dir, int down) {
     }
 }
 
-void tick(float dt) {
-    if (dt < 0.0f) dt = 0.0f;
+int tick(float dt) {
+    if (!(dt > 0.0f)) dt = 0.0f;
     if (dt > 0.1f) dt = 0.1f;
-    elapsed += dt;
+
+    /* Pace rendering to <= 60 Hz on 90/120 Hz mobile displays while keeping 60 Hz native */
+    frame_accum += dt;
+    if (has_rendered && frame_accum < MIN_FRAME_DT) {
+        return 0;
+    }
+    float step = frame_accum;
+    if (step > 0.1f) step = 0.1f;
+    frame_accum = 0.0f;
+    has_rendered = 1;
+
+    elapsed += step;
+    if (elapsed > 45045.0f) {
+        elapsed -= 45000.0f;
+    }
 
     int key_dir = key_right - key_left;
     if (key_dir != 0) {
-        target_steer = clamp_f(target_steer + (float)key_dir * dt * 1.6f, -1.0f, 1.0f);
+        target_steer = clamp_f(target_steer + (float)key_dir * step * 1.6f, -1.0f, 1.0f);
     } else if (!drag_active) {
         target_steer = 0.0f;
     }
 
-    float k = dt * 4.5f;
+    float k = step * 4.5f;
     if (k > 1.0f) k = 1.0f;
     steer += (target_steer - steer) * k;
     if (target_steer == 0.0f && steer > -0.0005f && steer < 0.0005f) {
@@ -1957,4 +2047,5 @@ void tick(float dt) {
     }
 
     render_journey(elapsed, steer);
+    return 1;
 }

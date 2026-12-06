@@ -59,7 +59,7 @@
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         overflow: hidden;
-        touch-action: none;
+        touch-action: pinch-zoom;
       }
 
       #screen {
@@ -217,7 +217,7 @@
             instance.exports;
 
           const canvas = document.getElementById("screen");
-          const ctx = canvas.getContext("2d");
+          const ctx = canvas.getContext("2d", { alpha: false });
           if (!ctx) return;
 
           const fbPtr = get_fb();
@@ -250,9 +250,9 @@
           const frame = (now) => {
             raf = 0;
             if (document.hidden) return;
-            tick(last ? (now - last) * 0.001 : 0);
+            if (tick(last ? (now - last) * 0.001 : 0))
+              ctx.putImageData(img, 0, 0);
             last = now;
-            ctx.putImageData(img, 0, 0);
             raf = requestAnimationFrame(frame);
           };
 
