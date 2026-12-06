@@ -8,10 +8,10 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ## Technical Stack
 
-* **Engine:** Freestanding C99 (`-ffreestanding -fno-builtin -nostdlib`, zero `libc`/`libm` dependencies)
-* **Compilation Target:** WebAssembly 1.0 MVP (`wasm32`, `-mcpu=mvp`), size-optimized with `-Oz`, LTO, `--gc-sections`, and optional `wasm-opt` post-processing
+* **Engine:** Freestanding C99 (`-std=c99 -ffreestanding -fno-builtin -nostdlib`, zero `libc`/`libm` dependencies)
+* **Compilation Target:** WebAssembly 1.0 MVP (`wasm32`, `-mcpu=mvp`), size-optimized with `-Oz`, LTO, `--gc-sections`, and optional `wasm-opt` (`--mvp-features`) post-processing
 * **Graphics:** Adaptive RGBA software framebuffer in static linear memory (`320×180` on widescreen 16:9+, dynamically matched to the viewport aspect ratio on narrower/portrait screens), upscaled via Canvas 2D (`image-rendering: pixelated`)
-* **Packaging:** Portable POSIX Base64-inlined Wasm stream-injected into `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
+* **Packaging:** Portable single-line Base64-inlined Wasm stream-injected and validated into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
 * **Assets:** URL-encoded inline SVG favicon and native system fonts
 * **External Dependencies:** None
 
@@ -34,7 +34,7 @@ JavaScript is kept to the strict browser-API minimum: decoding the Wasm module, 
 * **Early Bailout:** Bot detection (`navigator.userAgent`), `prefers-reduced-motion`, and `WebAssembly` support are checked *before* decoding or instantiating the binary.
 * **Graceful Fallback:** Crawlers, reduced-motion users, no-JS environments, and failed Wasm/Canvas initializations silently fall back to an instant static CSS gradient background and fully readable HTML with zero layout shift.
 * **Resource Management:** Deterministic `start`/`stop` lifecycle tied to `visibilitychange` prevents duplicate animation loops and background CPU usage, while frame delta-time clamping (`dt <= 0.1s` in C) avoids animation jumps after switching tabs.
-* **Accessibility & Semantics:** Decorative canvas, overlay, and separators are hidden from assistive technologies (`aria-hidden="true"`), and official profile links carry `rel="me"`.
+* **Accessibility & Semantics:** Decorative canvas, overlay, and separators are hidden from assistive technologies (`aria-hidden="true"`), links provide high-contrast `:focus-visible` keyboard outlines, and official profile links carry `rel="me"`.
 
 ## Project Structure
 
@@ -52,7 +52,7 @@ JavaScript is kept to the strict browser-API minimum: decoding the Wasm module, 
 ## Build & Usage
 
 ### Requirements
-* A Linux / POSIX environment with `clang`, `lld`, `base64`, and `awk` installed.
+* A Linux / Unix environment with `clang` (with `wasm32` target support), `lld`, `base64`, and `awk` installed.
 * Optional: `wasm-opt` (Binaryen) for additional WebAssembly size reduction.
 
 ### Build
