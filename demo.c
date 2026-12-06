@@ -21,7 +21,7 @@
 #define BLOCK_SPACING 2.45f
 
 /* Freestanding memory primitives (kept by LTO only if LLVM emits calls) */
-void *memcpy(void *dst, const void *src, size_t n) {
+void *memcpy(void * restrict dst, const void * restrict src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
     while (n--) *d++ = *s++;
@@ -90,6 +90,13 @@ typedef struct {
     float val_g0, val_gk, cst_g0, cst_gk, alp_g0, alp_gk;
     float val_b0, val_bk, cst_b0, cst_bk, alp_b0, alp_bk;
 } RidgeStyle;
+
+/* Frame-hoisted biome-blended ridge shading parameters */
+typedef struct {
+    float snow_lo, snow_hi, snow_mult;
+    float snow_r, snow_g, snow_b;
+    float r0, rk, g0, gk, b0, bk;
+} RidgeColors;
 
 /* Biome-specific architectural material palette */
 typedef struct {
@@ -211,10 +218,15 @@ static inline float depth_fog(float depth) {
 
 /* --- Drawing primitives --- */
 
+/* Scale channel by scanline factor without shifting negative integers (C99 6.5.7) */
+static inline int apply_scan(int v, int scan) {
+    return v <= 0 ? 0 : (v * scan) >> 3;
+}
+
 static void put_px(int x, int y, int r, int g, int b) {
     if (x < 0 || x >= fb_w || y < 0 || y >= fb_h) return;
     int scan = (y & 1) ? 7 : 8;
-    fb[y * fb_w + x] = rgba((r * scan) >> 3, (g * scan) >> 3, (b * scan) >> 3);
+    fb[y * fb_w + x] = rgba(apply_scan(r, scan), apply_scan(g, scan), apply_scan(b, scan));
 }
 
 static void blend_add(int x, int y, int ar, int ag, int ab) {
@@ -246,7 +258,7 @@ static void draw_hline(int x0, int x1, int y, int r, int g, int b) {
     if (x0 < 0) x0 = 0;
     if (x1 >= fb_w) x1 = fb_w - 1;
     int scan = (y & 1) ? 7 : 8;
-    uint32_t col = rgba((r * scan) >> 3, (g * scan) >> 3, (b * scan) >> 3);
+    uint32_t col = rgba(apply_scan(r, scan), apply_scan(g, scan), apply_scan(b, scan));
     for (int x = x0; x <= x1; x++) fb[y * fb_w + x] = col;
 }
 
@@ -313,12 +325,16 @@ static void draw_sky(const FrameCtx *c) {
 
         int scan = (y & 1) ? 7 : 8;
         const int8_t *bayer_row = BAYER[y & 3];
+        uint32_t col[4];
+        for (int k = 0; k < 4; k++) {
+            int d = bayer_row[k];
+            col[k] = rgba(apply_scan(sr + d, scan),
+                          apply_scan(sg + d, scan),
+                          apply_scan(sb + d, scan));
+        }
         uint32_t *row = &fb[y * c->w];
         for (int x = 0; x < c->w; x++) {
-            int d = bayer_row[x & 3];
-            row[x] = rgba(((sr + d) * scan) >> 3,
-                          ((sg + d) * scan) >> 3,
-                          ((sb + d) * scan) >> 3);
+            row[x] = col[x & 3];
         }
     }
 }
@@ -627,20 +643,35 @@ static void draw_clouds(const FrameCtx *c) {
 
 /* --- Parallax mountain silhouettes (biome-aware with snowcaps) --- */
 
+static void prepare_ridge_colors(const FrameCtx *c, const RidgeStyle *st, RidgeColors *out) {
+    out->snow_lo   = st->snow_lo;
+    out->snow_hi   = st->snow_hi;
+    out->snow_mult = st->snow_mult;
+    out->snow_r    = st->snow_r;
+    out->snow_g    = st->snow_g;
+    out->snow_b    = st->snow_b;
+    out->r0 = biome_mix(c, st->val_r0, st->cst_r0, st->alp_r0);
+    out->rk = biome_mix(c, st->val_rk, st->cst_rk, st->alp_rk);
+    out->g0 = biome_mix(c, st->val_g0, st->cst_g0, st->alp_g0);
+    out->gk = biome_mix(c, st->val_gk, st->cst_gk, st->alp_gk);
+    out->b0 = biome_mix(c, st->val_b0, st->cst_b0, st->alp_b0);
+    out->bk = biome_mix(c, st->val_bk, st->cst_bk, st->alp_bk);
+}
+
 static void draw_mountain_span(const FrameCtx *c, int x, int top_y, int y_end,
-                               float denom, const RidgeStyle *st) {
+                               float denom, const RidgeColors *rc) {
     for (int y = top_y; y <= y_end; y++) {
         float k = (float)(y - top_y) / denom;
-        float snow = c->w_alp * (1.0f - smoothstep(st->snow_lo, st->snow_hi, k)) * st->snow_mult;
+        float snow = c->w_alp * (1.0f - smoothstep(rc->snow_lo, rc->snow_hi, k)) * rc->snow_mult;
 
-        float r = biome_mix(c, st->val_r0 + k * st->val_rk, st->cst_r0 + k * st->cst_rk, st->alp_r0 + k * st->alp_rk);
-        float g = biome_mix(c, st->val_g0 + k * st->val_gk, st->cst_g0 + k * st->cst_gk, st->alp_g0 + k * st->alp_gk);
-        float b = biome_mix(c, st->val_b0 + k * st->val_bk, st->cst_b0 + k * st->cst_bk, st->alp_b0 + k * st->alp_bk);
+        float r = rc->r0 + k * rc->rk;
+        float g = rc->g0 + k * rc->gk;
+        float b = rc->b0 + k * rc->bk;
 
         put_px(x, y,
-               (int)lerp_f(r, st->snow_r, snow),
-               (int)lerp_f(g, st->snow_g, snow),
-               (int)lerp_f(b, st->snow_b, snow));
+               (int)lerp_f(r, rc->snow_r, snow),
+               (int)lerp_f(g, rc->snow_g, snow),
+               (int)lerp_f(b, rc->snow_b, snow));
     }
 }
 
@@ -659,6 +690,10 @@ static void draw_mountains(const FrameCtx *c) {
         18.0f, 14.0f, 12.0f, 10.0f, 24.0f, 18.0f,
         34.0f, 22.0f, 30.0f, 16.0f, 46.0f, 24.0f
     };
+
+    RidgeColors far_col, near_col;
+    prepare_ridge_colors(c, &FAR_RIDGE, &far_col);
+    prepare_ridge_colors(c, &NEAR_RIDGE, &near_col);
 
     float alp_far_boost  = 1.0f + c->w_alp * 0.55f;
     float alp_near_boost = 1.0f + c->w_alp * 0.35f;
@@ -688,8 +723,8 @@ static void draw_mountains(const FrameCtx *c) {
 
         /* Draw only the visible upper portion of the far ridge (no overdraw) */
         int far_end = (top_near - 1 < c->horizon) ? (top_near - 1) : c->horizon;
-        draw_mountain_span(c, x, top_far,  far_end,    h_far  * m_scale + 1.0f, &FAR_RIDGE);
-        draw_mountain_span(c, x, top_near, c->horizon, h_near * m_scale + 1.0f, &NEAR_RIDGE);
+        draw_mountain_span(c, x, top_far,  far_end,    h_far  * m_scale + 1.0f, &far_col);
+        draw_mountain_span(c, x, top_near, c->horizon, h_near * m_scale + 1.0f, &near_col);
     }
 }
 
@@ -801,17 +836,9 @@ static void draw_ground(const FrameCtx *c) {
         float sw_b = biome_mix(c, band ? 58.0f : 50.0f, band ? 48.0f : 42.0f, band ? 128.0f : 114.0f);
 
         /* Building lot / urban plaza slabs (subtle tonal contrast vs. streets) */
-        float lot_v_r = band ? 11.0f : 9.0f;
-        float lot_v_g = band ? 28.0f : 23.0f;
-        float lot_v_b = band ? 46.0f : 40.0f;
-
-        float lot_c_r = band ? 36.0f : 30.0f;
-        float lot_c_g = band ? 26.0f : 21.0f;
-        float lot_c_b = band ? 42.0f : 35.0f;
-
-        float lot_a_r = band ? 88.0f  : 76.0f;
-        float lot_a_g = band ? 124.0f : 108.0f;
-        float lot_a_b = band ? 156.0f : 140.0f;
+        float lot_r = biome_mix(c, band ? 11.0f : 9.0f,  band ? 36.0f : 30.0f, band ? 88.0f  : 76.0f);
+        float lot_g = biome_mix(c, band ? 28.0f : 23.0f, band ? 26.0f : 21.0f, band ? 124.0f : 108.0f);
+        float lot_b = biome_mix(c, band ? 46.0f : 40.0f, band ? 42.0f : 35.0f, band ? 156.0f : 140.0f);
 
         float wave_row = has_coast ? fast_sin(depth * 2.4f - c->t * 2.2f) : 0.0f;
         float foam = 0.6f + 0.4f * wave_row;
@@ -828,6 +855,10 @@ static void draw_ground(const FrameCtx *c) {
 
         int scan = (y & 1) ? 7 : 8;
         const int8_t *bayer_row = BAYER[y & 3];
+        int bayer_half[4];
+        for (int k = 0; k < 4; k++) {
+            bayer_half[k] = (((int)bayer_row[k] + 8) >> 1) - 4;
+        }
         uint32_t *row = &fb[y * c->w];
 
         for (int x = 0; x < c->w; x++) {
@@ -885,9 +916,9 @@ static void draw_ground(const FrameCtx *c) {
                         }
                     } else {
                         /* Urban building lot / plaza pad */
-                        lr = c->w_val * lot_v_r + c->w_coast * lot_c_r + c->w_alp * lot_a_r;
-                        lg = c->w_val * lot_v_g + c->w_coast * lot_c_g + c->w_alp * lot_a_g;
-                        lb = c->w_val * lot_v_b + c->w_coast * lot_c_b + c->w_alp * lot_a_b;
+                        lr = lot_r;
+                        lg = lot_g;
+                        lb = lot_b;
                     }
                 }
 
@@ -942,10 +973,10 @@ static void draw_ground(const FrameCtx *c) {
                 bb = (int)sb + hg_add_b;
             }
 
-            int d = bayer_row[x & 3] >> 1;
-            row[x] = rgba(((br + d) * scan) >> 3,
-                          ((bg + d) * scan) >> 3,
-                          ((bb + d) * scan) >> 3);
+            int d = bayer_half[x & 3];
+            row[x] = rgba(apply_scan(br + d, scan),
+                          apply_scan(bg + d, scan),
+                          apply_scan(bb + d, scan));
         }
     }
 }
