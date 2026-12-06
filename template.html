@@ -8,10 +8,10 @@
       content="Digital Hub of Andrea Sacco • Software Developer. Connect via official profiles: asnadc on { GitHub or Codeberg } and andreasaccodev on LinkedIn."
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="canonical" href="https://asnadc.com" />
+    <link rel="canonical" href="https://asnadc.com/" />
 
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://asnadc.com" />
+    <meta property="og:url" content="https://asnadc.com/" />
     <meta property="og:title" content="asnadc | Andrea Sacco | dev" />
     <meta
       property="og:description"
@@ -34,7 +34,7 @@
 
       html,
       body {
-        height: 100%;
+        min-height: 100%;
         margin: 0;
         padding: 0;
       }
@@ -58,7 +58,6 @@
         background: radial-gradient(circle at 50% 40%, #048, var(--bg-fallback));
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
-        overflow: hidden;
         touch-action: pinch-zoom;
       }
 
@@ -196,7 +195,7 @@
         >
       </p>
 
-      <div class="copyright">© 2026 Andrea Sacco (asnadc)</div>
+      <footer class="copyright">© 2026 Andrea Sacco (asnadc)</footer>
     </main>
 
     <script>
@@ -208,6 +207,9 @@
         )
           return;
 
+        const canvas = document.getElementById("screen");
+        if (!canvas) return;
+
         try {
           const bytes = Uint8Array.from(atob("__WASM_B64__"), (c) =>
             c.charCodeAt(0),
@@ -216,7 +218,6 @@
           const { memory, get_fb, resize, on_ptr, on_key, tick } =
             instance.exports;
 
-          const canvas = document.getElementById("screen");
           const ctx = canvas.getContext("2d", { alpha: false });
           if (!ctx) return;
 
@@ -294,7 +295,9 @@
           );
 
           start();
-        } catch {}
+        } catch {
+          canvas.style.display = "none";
+        }
       })();
     </script>
   </body>
