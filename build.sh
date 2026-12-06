@@ -6,11 +6,14 @@ OUT_WASM="${OUT_WASM:-demo.wasm}"
 TEMPLATE_HTML="${TEMPLATE_HTML:-template.html}"
 OUT_HTML="${OUT_HTML:-index.html}"
 
-TMP_WASM="$(mktemp)"
+TMP_WASM="$(mktemp "${OUT_WASM}.tmp.XXXXXX")"
+TMP_OPT="$(mktemp "${OUT_WASM}.opt.XXXXXX")"
 TMP_B64="$(mktemp)"
-TMP_HTML="$(mktemp)"
-trap 'rm -f "$TMP_WASM" "$TMP_B64" "$TMP_HTML"' EXIT
+TMP_HTML="$(mktemp "${OUT_HTML}.tmp.XXXXXX")"
+trap 'rm -f "$TMP_WASM" "$TMP_OPT" "$TMP_B64" "$TMP_HTML"' EXIT
 
+# Use --lto-O2 so LLVM honors -Oz minsize attributes instead of inlining the
+# whole render pipeline into a single oversized Wasm function.
 clang --target=wasm32 -mcpu=mvp -std=c99 -Oz -flto \
   -ffreestanding -fno-builtin -nostdlib \
   -ffunction-sections -fdata-sections \
@@ -22,20 +25,22 @@ clang --target=wasm32 -mcpu=mvp -std=c99 -Oz -flto \
   -Wl,--export=on_key \
   -Wl,--export=tick \
   -Wl,--gc-sections \
-  -Wl,--lto-O3 \
+  -Wl,--lto-O2 \
   -Wl,--strip-all \
-  -o "$OUT_WASM" "$SRC_C"
+  -o "$TMP_WASM" "$SRC_C"
 
 if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --mvp-features --strip-debug --strip-producers --vacuum \
-    "$OUT_WASM" -o "$TMP_WASM"
-  cat "$TMP_WASM" > "$OUT_WASM"
+    "$TMP_WASM" -o "$TMP_OPT"
+  mv -f "$TMP_OPT" "$TMP_WASM"
 fi
 
 # Portable single-line Base64 encoding (compatible with GNU and BSD base64)
-base64 < "$OUT_WASM" | tr -d '\r\n' > "$TMP_B64"
+base64 < "$TMP_WASM" | tr -d '\r\n' > "$TMP_B64"
 
-# Stream-inject Base64 without hitting sed/ARG_MAX limits, while trimming leading/trailing indentation
+# Stream-inject Base64 without hitting sed/ARG_MAX limits, while trimming
+# leading/trailing whitespace. Assumes template.html has no <pre> blocks or
+# multiline JS template literals.
 awk -v b64_file="$TMP_B64" '
   BEGIN {
     failed = 0
@@ -66,7 +71,9 @@ awk -v b64_file="$TMP_B64" '
   }
 ' "$TEMPLATE_HTML" > "$TMP_HTML"
 
-cat "$TMP_HTML" > "$OUT_HTML"
+chmod 0644 "$TMP_WASM" "$TMP_HTML"
+mv -f "$TMP_WASM" "$OUT_WASM"
+mv -f "$TMP_HTML" "$OUT_HTML"
 
 echo "Build OK:"
 ls -lh "$OUT_WASM" "$OUT_HTML"
