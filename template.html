@@ -118,6 +118,12 @@
         opacity: 1;
       }
 
+      a:focus-visible {
+        outline: 2px solid var(--text-main);
+        outline-offset: 4px;
+        border-radius: 2px;
+      }
+
       .separator {
         margin: 0 0.5rem;
         opacity: 0.6;
@@ -196,18 +202,16 @@
     <script>
       (async () => {
         if (
-          /bot|googlebot|lighthouse|crawler|spider|robot|crawling/i.test(
-            navigator.userAgent,
-          ) ||
+          /bot|lighthouse|crawl|spider/i.test(navigator.userAgent) ||
           matchMedia("(prefers-reduced-motion: reduce)").matches ||
           typeof WebAssembly !== "object"
-        ) {
+        )
           return;
-        }
 
         try {
-          const b64 = "__WASM_B64__";
-          const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+          const bytes = Uint8Array.from(atob("__WASM_B64__"), (c) =>
+            c.charCodeAt(0),
+          );
           const { instance } = await WebAssembly.instantiate(bytes);
           const { memory, get_fb, resize, on_ptr, on_key, tick } =
             instance.exports;
@@ -218,13 +222,13 @@
 
           const fbPtr = get_fb();
           let img = null;
-          let rafId = 0;
+          let raf = 0;
           let last = 0;
 
-          const syncSize = () => {
-            const packed = resize(innerWidth || 1, innerHeight || 1);
-            const w = packed >>> 16;
-            const h = packed & 0xffff;
+          const sync = () => {
+            const p = resize(innerWidth || 1, innerHeight || 1);
+            const w = p >>> 16;
+            const h = p & 0xffff;
             if (img && w === canvas.width && h === canvas.height) return;
             canvas.width = w;
             canvas.height = h;
@@ -235,65 +239,55 @@
             );
           };
 
-          const endPtr = (e) => on_ptr(2, e.pointerId, 0, 0);
+          const end = (e) => on_ptr(2, e.pointerId, 0, 0);
+
+          const key = (e, down) => {
+            if (down && (e.altKey || e.ctrlKey || e.metaKey)) return;
+            if (e.key === "ArrowLeft") on_key(-1, down);
+            else if (e.key === "ArrowRight") on_key(1, down);
+          };
 
           const frame = (now) => {
-            rafId = 0;
+            raf = 0;
             if (document.hidden) return;
-            const dt = last ? (now - last) * 0.001 : 0;
+            tick(last ? (now - last) * 0.001 : 0);
             last = now;
-            tick(dt);
             ctx.putImageData(img, 0, 0);
-            rafId = requestAnimationFrame(frame);
+            raf = requestAnimationFrame(frame);
           };
 
           const start = () => {
-            if (!rafId && !document.hidden) rafId = requestAnimationFrame(frame);
+            if (!raf && !document.hidden) raf = requestAnimationFrame(frame);
           };
 
           const stop = () => {
-            if (rafId) {
-              cancelAnimationFrame(rafId);
-              rafId = 0;
-            }
-            last = 0;
+            cancelAnimationFrame(raf);
+            raf = last = 0;
           };
 
-          syncSize();
-          addEventListener("resize", syncSize, { passive: true });
+          sync();
+          addEventListener("resize", sync, { passive: true });
           addEventListener("pointerdown", (e) => {
-            if (e.pointerType === "mouse" && e.button !== 0) return;
-            if (
-              e.target &&
-              e.target.closest &&
-              e.target.closest(e.pointerType === "mouse" ? "main" : "a")
-            )
+            const m = e.pointerType === "mouse";
+            if (m && e.button !== 0) return;
+            if (e.target && e.target.closest && e.target.closest(m ? "main" : "a"))
               return;
-            if (e.pointerType === "mouse") e.preventDefault();
+            if (m) e.preventDefault();
             on_ptr(0, e.pointerId, e.clientX, innerWidth);
           });
           addEventListener(
             "pointermove",
             (e) => {
-              if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
-                endPtr(e);
-                return;
-              }
+              if (e.pointerType === "mouse" && (e.buttons & 1) === 0)
+                return end(e);
               on_ptr(1, e.pointerId, e.clientX, innerWidth);
             },
             { passive: true },
           );
-          addEventListener("pointerup", endPtr, { passive: true });
-          addEventListener("pointercancel", endPtr, { passive: true });
-          addEventListener("keydown", (e) => {
-            if (e.altKey || e.ctrlKey || e.metaKey) return;
-            if (e.key === "ArrowLeft") on_key(-1, 1);
-            else if (e.key === "ArrowRight") on_key(1, 1);
-          });
-          addEventListener("keyup", (e) => {
-            if (e.key === "ArrowLeft") on_key(-1, 0);
-            else if (e.key === "ArrowRight") on_key(1, 0);
-          });
+          addEventListener("pointerup", end, { passive: true });
+          addEventListener("pointercancel", end, { passive: true });
+          addEventListener("keydown", (e) => key(e, 1));
+          addEventListener("keyup", (e) => key(e, 0));
           addEventListener("blur", () => on_key(0, 0));
           document.addEventListener("visibilitychange", () =>
             document.hidden ? stop() : start(),
