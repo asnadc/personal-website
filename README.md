@@ -1,6 +1,6 @@
 # asnadc.com
 
-**Single-file personal landing page and procedural Amiga-inspired demoscene engine**, written in freestanding C99, compiled to WebAssembly 1.0 MVP, and live at **[asnadc.com](https://asnadc.com)**.
+**Single-file personal landing page and procedural Amiga-inspired demoscene engine**, written in freestanding C99, compiled to WebAssembly, and live at **[asnadc.com](https://asnadc.com)**.
 
 ## Concept
 
@@ -9,9 +9,9 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 ## Technical Stack
 
 * **Engine:** Freestanding C99 (`-std=c99 -ffreestanding -fno-builtin -nostdlib`, zero `libc`/`libm` dependencies)
-* **Compilation Target:** WebAssembly 1.0 MVP (`wasm32`, `-mcpu=mvp`), size-optimized with `-Oz`, LTO (`--lto-O2`), `--gc-sections`, and optional `wasm-opt` (`--mvp-features`) post-processing
+* **Compilation Target:** WebAssembly (`wasm32`, `-mcpu=mvp -mnontrapping-fptoint`), size-optimized with `-Oz`, LTO (`--lto-O2`), `--gc-sections`, a bounded stack placed before static data (`--stack-first`, `stack-size=16384`), and optional `wasm-opt` (`--mvp-features --enable-nontrapping-float-to-int --converge`) post-processing
 * **Graphics:** Adaptive RGBA software framebuffer in static linear memory (`320×180` on widescreen 16:9+, dynamically matched to the viewport aspect ratio near a `57.6k`-pixel budget on narrower/portrait screens within a `65,536`-pixel static buffer), blitted to an opaque Canvas 2D (`{ alpha: false }`, `image-rendering: pixelated`)
-* **Packaging:** Portable single-line Base64-inlined Wasm stream-injected, validated, and atomically written into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
+* **Packaging:** Portable Base64-inlined Wasm assembled, stream-injected, validated, and atomically written into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
 * **Assets:** URL-encoded inline SVG favicon and native system fonts
 * **External Dependencies:** None
 
@@ -32,7 +32,7 @@ All visuals, viewport sizing, frame pacing, timing, and steering physics are com
 ### Thin DOM Bridge (`template.html`)
 JavaScript is kept to the strict browser-API minimum: decoding the Wasm module, mapping linear memory to an `ImageData` buffer, forwarding raw DOM events, and driving `requestAnimationFrame`.
 * **Early Bailout:** Bot detection (`navigator.userAgent`), `prefers-reduced-motion`, and `WebAssembly` support are checked *before* decoding or instantiating the binary.
-* **Graceful Fallback:** Crawlers, reduced-motion users, no-JS environments, and failed Wasm/Canvas initializations silently fall back to an instant static CSS gradient background and fully readable HTML with zero layout shift.
+* **Graceful Fallback:** Crawlers, reduced-motion users, no-JS environments, and failed Wasm/Canvas initializations silently hide the canvas and fall back to an instant static CSS gradient background and fully readable HTML with zero layout shift.
 * **Resource Management:** Opaque Canvas 2D (`{ alpha: false }`) avoids redundant compositor alpha blending, `ctx.putImageData` is skipped whenever C-driven pacing throttles high-refresh-rate ticks, deterministic `start`/`stop` lifecycle tied to `visibilitychange` prevents background CPU usage, and frame delta-time clamping (`dt <= 0.1s` in C) avoids animation jumps after switching tabs.
 * **Accessibility & Semantics:** Decorative canvas, overlay, and separators are hidden from assistive technologies (`aria-hidden="true"`), `touch-action: pinch-zoom` preserves accessible pinch-to-zoom alongside drag steering, links provide high-contrast `:focus-visible` keyboard outlines, and official profile links carry `rel="me"`.
 
