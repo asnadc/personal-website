@@ -728,40 +728,153 @@ static void draw_mountains(const FrameCtx *c) {
     }
 }
 
-/* --- Flying birds in the upper sky --- */
+/* --- Flying birds in the upper sky (organic splitting/merging flocks & lighting-aware underside) --- */
 
 static void draw_birds(const FrameCtx *c) {
     float birds_vis = c->birds_vis * (1.0f - c->w_alp * 0.85f);
     if (birds_vis <= 0.01f) return;
 
-    float wrap_w = (float)(c->w + 80);
+    /* Biome-blended backlit silhouette and horizon-lit underside base colors */
+    float base_body_r = biome_mix(c, 10.0f, 26.0f, 12.0f);
+    float base_body_g = biome_mix(c, 26.0f, 14.0f, 30.0f);
+    float base_body_b = biome_mix(c, 48.0f, 34.0f, 52.0f);
+
+    float base_rim_r  = biome_mix(c, 74.0f,  250.0f, 96.0f);
+    float base_rim_g  = biome_mix(c, 202.0f, 170.0f, 234.0f);
+    float base_rim_b  = biome_mix(c, 244.0f, 96.0f,  216.0f);
+
+    /* Foreground dynamic flock (5 birds, slots 0..4): incommensurate weaves create
+       continuous splitting, overtaking, and regrouping (1..5 birds per cluster) */
+    static const float FX1[5] = { 0.17f, 0.21f, 0.14f, 0.24f, 0.19f };
+    static const float FX2[5] = { 0.31f, 0.27f, 0.35f, 0.19f, 0.29f };
+    static const float AX1[5] = { 28.0f, 34.0f, 30.0f, 36.0f, 32.0f };
+    static const float AX2[5] = { 14.0f, 12.0f, 16.0f, 11.0f, 15.0f };
+    static const float PH[5]  = { 0.4f,  2.1f,  4.3f,  1.2f,  5.1f  };
+
+    static const float BIRD_FLAP[NUM_BIRDS]  = { 4.0f, 4.6f, 5.0f, 4.3f, 5.3f, 5.8f, 6.4f };
+    static const float BIRD_GLIDE[NUM_BIRDS] = { 0.56f, 0.72f, 0.64f, 0.81f, 0.69f, 0.85f, 0.61f };
+
+    float wrap_main = (float)(c->w + 160);
+    float flock_x = wrap_f(48.0f + c->t * 14.0f - c->curve_drift * 10.0f, wrap_main) - 80.0f;
+    float flock_y = 32.0f * c->sky_scale + fast_sin(c->t * 0.28f) * 6.0f * c->sky_scale;
+
+    float wrap_far = (float)(c->w + 110);
+    float sun_inv_w2 = 1.0f / ((58.0f * c->w_scale) * (58.0f * c->w_scale) + 1.0f);
 
     for (int i = 0; i < NUM_BIRDS; i++) {
         uint32_t id = (uint32_t)(i + 17) * 5u;
-        float speed = 10.0f + hash_f(id) * 14.0f;
-        float start_x = hash_f(id + 1u) * wrap_w;
-        float base_y = (18.0f + hash_f(id + 2u) * 44.0f) * c->sky_scale;
+        int near_bird = (i < 5);
         float phase = hash_f(id + 3u) * 6.283185f;
-        int span = (i % 3 == 0) ? 5 : 4;
+        float bx, by;
+        int span;
+        float alpha;
+        float effort = 0.0f; /* Forward/climb effort biases flap vs. glide */
 
-        float bx = wrap_f(start_x + c->t * speed, wrap_w) - 40.0f;
-        float by = base_y + fast_sin(c->t * 0.9f + phase) * 3.5f;
+        if (near_bird) {
+            float t1 = c->t * FX1[i] + PH[i];
+            float t2 = c->t * FX2[i] + PH[i] * 1.7f;
+            float rel_x = fast_sin(t1) * AX1[i] + fast_sin(t2) * AX2[i];
+            float rel_y = fast_sin(c->t * (0.31f + (float)i * 0.07f) + phase) * 9.5f
+                        + fast_sin(c->t * 0.68f + PH[i]) * 3.5f;
 
-        float flap = fast_sin(c->t * 5.0f + phase);
-        int cx = (int)bx;
-        int cy = (int)by;
+            bx = wrap_f(flock_x + rel_x + 80.0f, wrap_main) - 80.0f;
+            by = flock_y + rel_y * c->sky_scale;
+            span = (i == 0) ? 5 : ((i <= 2) ? 4 : 3);
+            alpha = (i == 0 ? 0.90f : (span >= 4 ? 0.82f : 0.72f)) * birds_vis;
 
-        blend_alpha(cx,     cy, 10, 26, 48, 0.85f * birds_vis);
-        blend_alpha(cx + 1, cy, 10, 26, 48, 0.85f * birds_vis);
+            /* Derivative proxy: cos(x) = sin(x + pi/2); positive when surging forward */
+            effort = fast_sin(t1 + 1.570796f) * 0.65f;
+        } else {
+            /* Distant high-altitude birds (2 slots): independent counter-drift & loose pair */
+            int fi = i - 5;
+            float speed = (fi == 0) ? -5.8f : 7.4f;
+            float start_x = hash_f(id + 1u) * wrap_far;
+            float base_y = (14.0f + hash_f(id + 2u) * 20.0f) * c->sky_scale;
+            bx = wrap_f(start_x + c->t * speed - c->curve_drift * 4.0f, wrap_far) - 55.0f;
+            by = base_y + fast_sin(c->t * 0.55f + phase) * 3.0f * c->sky_scale;
+            span = (fi == 0) ? 2 : 3;
+            alpha = (fi == 0 ? 0.48f : 0.58f) * birds_vis;
+        }
 
+        /* Flap-and-glide envelope biased by forward surge effort */
+        float glide_env = fast_sin(c->t * BIRD_GLIDE[i] + phase * 1.3f) + effort * 0.45f;
+        float flap_amp = 0.22f + 0.78f * smoothstep(-0.15f, 0.45f, glide_env);
+        float flap_freq = BIRD_FLAP[i];
+
+        /* Articulated wing: outer wingtip lags slightly behind the inner forearm */
+        float beat_in  = fast_sin(c->t * flap_freq + phase) * flap_amp;
+        float beat_out = fast_sin(c->t * flap_freq + phase - 0.65f) * flap_amp;
+
+        int cx = round_i(bx);
+        int cy = round_i(by - beat_in * (near_bird ? 0.65f : 0.35f));
+        if (cx < -8 || cx >= c->w + 8 || cy < 2 || cy >= c->horizon - 3) continue;
+
+        /* Spatial lighting modulation: horizon glow height + Sunset sun proximity */
+        float horiz_k = clamp_f((float)cy / (float)c->horizon, 0.0f, 1.0f);
+        float sun_prox = 0.0f;
+        if (c->w_coast > 0.01f) {
+            float sdx = bx - c->sun_x;
+            sun_prox = (1.0f / (1.0f + sdx * sdx * sun_inv_w2)) * c->w_coast;
+        }
+
+        /* Darken silhouette slightly when backlit near the sun; warm/brighten underside bounce */
+        float sil_k = 1.0f - sun_prox * 0.32f;
+        int body_r = (int)(base_body_r * sil_k);
+        int body_g = (int)(base_body_g * sil_k);
+        int body_b = (int)(base_body_b * sil_k);
+
+        int rim_r = (int)lerp_f(base_rim_r, 255.0f, sun_prox * 0.75f);
+        int rim_g = (int)lerp_f(base_rim_g, 224.0f, sun_prox * 0.75f);
+        int rim_b = (int)lerp_f(base_rim_b, 148.0f, sun_prox * 0.75f);
+
+        /* Underside highlight reacts to horizon proximity, sun glow, and wing lift */
+        float wing_open = 0.74f + 0.26f * clamp_f(0.5f - 0.5f * beat_in, 0.0f, 1.0f);
+        float light_k = (0.48f + 0.52f * horiz_k + sun_prox * 0.42f) * wing_open;
+        if (light_k > 1.25f) light_k = 1.25f;
+
+        /* Compact bird body core + soft lit underbelly on larger birds */
+        blend_alpha(cx, cy, body_r, body_g, body_b, alpha);
+        if (span >= 4) {
+            blend_alpha(cx + 1, cy, body_r, body_g, body_b, alpha);
+            float belly_a = 0.28f * light_k * alpha;
+            blend_alpha(cx,     cy + 1, rim_r, rim_g, rim_b, belly_a);
+            blend_alpha(cx + 1, cy + 1, rim_r, rim_g, rim_b, belly_a * 0.85f);
+        } else if (near_bird || sun_prox > 0.35f) {
+            blend_alpha(cx, cy + 1, rim_r, rim_g, rim_b, 0.22f * light_k * alpha);
+        }
+
+        int prev_wy = 0;
         for (int w = 1; w <= span; w++) {
             float wf = (float)w / (float)span;
-            int wy = (int)(flap * (float)span * 0.65f * wf - wf * 1.4f);
-            blend_alpha(cx - w,     cy + wy, 12, 34, 58, 0.85f * birds_vis);
-            blend_alpha(cx + 1 + w, cy + wy, 12, 34, 58, 0.85f * birds_vis);
-            if (w == 2) {
-                blend_alpha(cx - w,     cy + wy + 1, 70, 195, 235, 0.35f * birds_vis);
-                blend_alpha(cx + 1 + w, cy + wy + 1, 70, 195, 235, 0.35f * birds_vis);
+            /* Natural M-arch resting profile + elastic forearm/wingtip beat */
+            float arch = -1.35f * (4.0f * wf * (1.0f - wf)) + 0.30f * wf * wf;
+            float inner_k = wf * (1.0f - 0.40f * wf);
+            float outer_k = wf * wf;
+            float wy_f = arch + (beat_in * inner_k * 0.55f + beat_out * outer_k * 0.75f)
+                              * (float)span * 0.52f;
+            int wy = round_i(wy_f);
+            if (cy + wy >= c->horizon - 2) continue;
+
+            int lx = cx - w;
+            int rx = (span >= 4) ? (cx + 1 + w) : (cx + w);
+
+            /* Bridge vertical step > 1px so fast wingbeats never break into dots */
+            if (wy - prev_wy > 1 || wy - prev_wy < -1) {
+                int mid_y = cy + (prev_wy + wy) / 2;
+                blend_alpha(lx, mid_y, body_r, body_g, body_b, alpha * 0.62f);
+                blend_alpha(rx, mid_y, body_r, body_g, body_b, alpha * 0.62f);
+            }
+            prev_wy = wy;
+
+            float tip_a = (w == span) ? (alpha * 0.85f) : alpha;
+            blend_alpha(lx, cy + wy, body_r, body_g, body_b, tip_a);
+            blend_alpha(rx, cy + wy, body_r, body_g, body_b, tip_a);
+
+            /* Contiguous horizon/sun-lit underwing highlight (root -> mid-wing, no gap) */
+            if (w <= 2 && (span >= 4 || (w == 1 && (near_bird || sun_prox > 0.25f)))) {
+                float ra = (w == 1 ? 0.38f : 0.24f) * light_k * alpha;
+                blend_alpha(lx, cy + wy + 1, rim_r, rim_g, rim_b, ra);
+                blend_alpha(rx, cy + wy + 1, rim_r, rim_g, rim_b, ra);
             }
         }
     }
