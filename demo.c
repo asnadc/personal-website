@@ -1896,8 +1896,8 @@ static void init_frame_ctx(float t, float s, FrameCtx *c) {
 
     c->t           = t;
     c->steer       = clamp_f(s, -1.0f, 1.0f);
-    c->ship_enter  = smoothstep(0.0f, 2.6f, t);
-    c->world_vis   = smoothstep(0.0f, 7.5f, t);
+    c->ship_enter  = smoothstep(0.0f, 1.3f, t);
+    c->world_vis   = smoothstep(0.0f, 3.0f, t);
     c->birds_vis   = smoothstep(2.5f, 5.5f, t);
 
     get_scene_weights(t, &c->w_val, &c->w_coast, &c->w_alp);
