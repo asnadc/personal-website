@@ -61,6 +61,7 @@
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         touch-action: pinch-zoom;
+        overscroll-behavior: none;
       }
 
       #screen {
@@ -242,12 +243,19 @@
             );
           };
 
-          const end = (e) => on_ptr(2, e.pointerId, 0, 0);
+          const end = (e) => on_ptr(2, e.pointerId, 0, 0, 0, 0);
 
           const key = (e, down) => {
             if (down && (e.altKey || e.ctrlKey || e.metaKey)) return;
             if (e.key === "ArrowLeft") on_key(-1, down);
             else if (e.key === "ArrowRight") on_key(1, down);
+            else if (e.key === "ArrowUp") {
+              if (down) e.preventDefault();
+              on_key(2, down);
+            } else if (e.key === "ArrowDown") {
+              if (down) e.preventDefault();
+              on_key(-2, down);
+            }
           };
 
           const frame = (now) => {
@@ -266,6 +274,7 @@
           const stop = () => {
             cancelAnimationFrame(raf);
             raf = last = 0;
+            on_key(0, 0);
           };
 
           sync();
@@ -276,14 +285,14 @@
             if (e.target && e.target.closest && e.target.closest(m ? "main" : "a"))
               return;
             if (m) e.preventDefault();
-            on_ptr(0, e.pointerId, e.clientX, innerWidth);
+            on_ptr(0, e.pointerId, e.clientX, e.clientY, innerWidth, innerHeight);
           });
           addEventListener(
             "pointermove",
             (e) => {
               if (e.pointerType === "mouse" && (e.buttons & 1) === 0)
                 return end(e);
-              on_ptr(1, e.pointerId, e.clientX, innerWidth);
+              on_ptr(1, e.pointerId, e.clientX, e.clientY, innerWidth, innerHeight);
             },
             { passive: true },
           );

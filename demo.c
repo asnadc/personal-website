@@ -46,16 +46,23 @@ static int fb_ready = 0;
 
 /* Persistent simulation and input state */
 static float elapsed = 0.0f;
+static float journey_t = 0.0f;
 static float frame_accum = 0.0f;
 static int has_rendered = 0;
 static float steer = 0.0f;
 static float target_steer = 0.0f;
+static float throttle = 0.0f;
+static float target_throttle = 0.0f;
 static int key_left = 0;
 static int key_right = 0;
+static int key_up = 0;
+static int key_down = 0;
 static int drag_active = 0;
 static int drag_id = 0;
 static float drag_start_x = 0.0f;
+static float drag_start_y = 0.0f;
 static float drag_start_steer = 0.0f;
+static float drag_start_throttle = 0.0f;
 
 /* 4x4 Bayer matrix for subtle Amiga-style ordered dithering */
 static const int8_t BAYER[4][4] = {
@@ -75,7 +82,9 @@ typedef struct {
     float sky_scale;
     float cam_scale;
     float t;
+    float journey_t;
     float steer;
+    float throttle;
     float ship_enter;
     float world_vis;
     float birds_vis;
@@ -386,6 +395,9 @@ static void draw_stars(const FrameCtx *c) {
     float cy = (float)c->horizon - 16.0f * c->sky_scale;
     float sx_k = 95.0f * c->w_scale;
     float sy_k = 65.0f * c->sky_scale;
+    float boost = c->throttle > 0.0f ? c->throttle : 0.0f;
+    float streak_step = 0.016f * (1.0f + boost * 0.85f);
+    int streak_n = (boost > 0.25f) ? 4 : 3;
 
     for (int i = 0; i < NUM_STARS; i++) {
         uint32_t id = (uint32_t)(i + 1) * 3u;
@@ -394,20 +406,21 @@ static void draw_stars(const FrameCtx *c) {
         float z0  = hash_f(id + 2u);
 
         float speed = 0.20f + (float)(i & 3) * 0.05f;
-        float pz = z0 - c->t * speed;
+        float pz = z0 - c->journey_t * speed;
         pz -= (float)floor_i(pz);
         pz += 0.03f;
 
         float bright = 1.03f - pz;
         bright = bright * bright * star_vis;
 
-        for (int s = 0; s < 3; s++) {
-            float tz = pz + (float)s * 0.016f;
+        for (int s = 0; s < streak_n; s++) {
+            float tz = pz + (float)s * streak_step;
             int px = (int)(cx + (sx0 / tz) * sx_k);
             int py = (int)(cy + (sy0 / tz) * sy_k);
             if (py >= c->horizon) continue;
 
-            float fade = (s == 0) ? 1.0f : (s == 1 ? 0.48f : 0.20f);
+            float fade = (s == 0) ? 1.0f
+                       : (s == 1 ? 0.48f : (s == 2 ? 0.22f : 0.12f * boost));
             blend_add(px, py,
                       (int)(150.0f * bright * fade),
                       (int)(215.0f * bright * fade),
@@ -915,7 +928,7 @@ static void draw_birds(const FrameCtx *c) {
 
 static void draw_ground(const FrameCtx *c) {
     float sway = fast_sin(c->t * 0.4f) * 1.4f * (1.0f - c->world_vis);
-    float travel = c->t * TRAVEL_SPEED;
+    float travel = c->journey_t * TRAVEL_SPEED;
 
     /* Frame-invariant horizon glow palette */
     float hgr = scene_mix(c, 22.0f,  85.0f, 32.0f);
@@ -1613,7 +1626,7 @@ static void draw_urban_blocks(const FrameCtx *c) {
         1
     };
 
-    float travel = c->t * TRAVEL_SPEED;
+    float travel = c->journey_t * TRAVEL_SPEED;
     int base_row = floor_i(travel / BLOCK_SPACING);
     float depth_k = DEPTH_BASE * c->cam_scale;
     float x_k = BLOCK_X_SCALE / c->cam_scale;
@@ -1757,7 +1770,7 @@ static void draw_snow(const FrameCtx *c) {
         float spd = 18.0f + hash_f(id + 2u) * 26.0f;
         float drift = fast_sin(c->t * 1.2f + hash_f(id + 3u) * 6.283f) * 14.0f;
 
-        int sx = (int)wrap_f(x0 + drift - c->t * 12.0f, (float)c->w);
+        int sx = (int)wrap_f(x0 + drift - c->journey_t * 12.0f, (float)c->w);
         int sy = (int)wrap_f(y0 + c->t * spd,           (float)c->h);
 
         float a = (0.40f + 0.35f * hash_f(id + 4u)) * c->w_alp;
@@ -1771,24 +1784,29 @@ static void draw_vehicle(const FrameCtx *c) {
     float enter = c->ship_enter;
     if (enter <= 0.001f) return;
 
-    float bob = fast_sin(c->t * 2.5f) * 2.2f;
+    float thr   = c->throttle;
+    float boost = thr > 0.0f ? thr : 0.0f;
+    float brake = thr < 0.0f ? -thr : 0.0f;
+
+    /* Constant-frequency hover bob (no phase-sweep jitter during throttle ramps) */
+    float bob = fast_sin(c->t * 2.5f) * (2.2f - boost * 0.45f);
     float steer_scale = lerp_f(0.75f, 1.0f, c->w_scale);
     float raw_dx = (c->curve * 15.0f + fast_sin(c->t * 0.85f) * 5.0f) * c->w_scale
                  + c->steer * 24.0f * steer_scale;
     float max_dx = (float)(c->w / 2) - 22.0f;
     if (max_dx < 8.0f) max_dx = 8.0f;
 
-    float ship_target_y = (float)c->horizon + c->ground_h * (44.0f / BASE_GROUND_H);
+    float ship_target_y = (float)c->horizon + c->ground_h * (44.0f / BASE_GROUND_H) - thr * 4.5f;
     float cx_f = (float)(c->w / 2) + clamp_f(raw_dx, -max_dx, max_dx);
     float cy_f = lerp_f((float)(c->h + 24), ship_target_y, enter) + bob;
 
-    int cx = (int)cx_f;
-    int cy = (int)cy_f;
+    int cx = round_i(cx_f);
+    int cy = round_i(cy_f);
     float bank = c->curve * 0.24f + c->steer * 0.16f;
 
     /* Soft ground shadow underneath the craft */
-    int shadow_y = (int)lerp_f((float)(c->h + 28), ship_target_y + 19.0f, enter);
-    int shadow_w = (int)(17.0f - bob * 0.5f);
+    int shadow_y = round_i(lerp_f((float)(c->h + 28), ship_target_y + 19.0f, enter));
+    int shadow_w = (int)(17.0f - bob * 0.5f - thr * 1.5f);
     for (int dy = -2; dy <= 2; dy++) {
         int row_w = shadow_w - (dy < 0 ? -dy : dy) * 4;
         for (int dx = -row_w; dx <= row_w; dx++) {
@@ -1796,24 +1814,27 @@ static void draw_vehicle(const FrameCtx *c) {
         }
     }
 
-    /* Soft aerodynamic wingtip contrails curving with flight path */
+    /* Soft aerodynamic wingtip contrails curving with flight path and speed */
+    int trail_len = 15 + (int)(boost * 7.0f - brake * 5.0f);
+    float trail_base = (0.34f + boost * 0.16f - brake * 0.14f) * enter;
+    float trail_step_y = 0.85f + boost * 0.15f;
     for (int side = -1; side <= 1; side += 2) {
         float tip_x = cx_f + (float)(side * 19);
         float tip_y = cy_f + 4.5f + (float)(side * 19) * bank;
 
-        for (int s = 1; s <= 15; s++) {
-            float u = (float)s / 15.0f;
-            float fade = (1.0f - u) * (1.0f - u) * 0.34f * enter;
+        for (int s = 1; s <= trail_len; s++) {
+            float u = (float)s / (float)trail_len;
+            float fade = (1.0f - u) * (1.0f - u) * trail_base;
             int px = (int)(tip_x - (c->curve + c->steer * 0.6f) * u * u * 7.5f + (float)side * u * 2.5f);
-            int py = (int)(tip_y + (float)s * 0.85f);
+            int py = (int)(tip_y + (float)s * trail_step_y);
             blend_alpha(px, py, 160, 232, 255, fade);
-            if (s < 8) {
+            if (s < trail_len / 2) {
                 blend_alpha(px - side, py, 120, 210, 250, fade * 0.55f);
             }
         }
     }
 
-    /* Swept delta wings with gentle banking tilt */
+    /* Swept delta wings with gentle banking tilt and subtle braking trim */
     for (int dx = -20; dx <= 20; dx++) {
         int adx = dx < 0 ? -dx : dx;
         int tilt_y = (int)((float)dx * bank);
@@ -1826,6 +1847,11 @@ static void draw_vehicle(const FrameCtx *c) {
                 r = 120; g = 215; b = 250;
             } else if (y == wy_bot) {
                 r = 12; g = 26; b = 52;
+                if (brake > 0.05f && adx >= 6 && adx <= 15) {
+                    r += (int)(195.0f * brake);
+                    g += (int)(72.0f  * brake);
+                    b += (int)(32.0f  * brake);
+                }
             }
             if (adx >= 17) {
                 r = 40; g = 225; b = 255;
@@ -1860,23 +1886,56 @@ static void draw_vehicle(const FrameCtx *c) {
         }
     }
 
-    /* Twin rear ion thrusters with steady glow */
+    /* Twin rear ion thrusters with steady pulse, boost afterburner plumes, and brake dimming */
     float abs_steer = c->steer < 0.0f ? -c->steer : c->steer;
-    float pulse = (0.88f + 0.12f * fast_sin(c->t * 7.5f)) * (1.0f + abs_steer * 0.12f);
+    float pulse = (0.88f + 0.12f * fast_sin(c->t * 7.5f))
+                * (1.0f + abs_steer * 0.12f)
+                * (1.0f + boost * 0.55f - brake * 0.45f);
+    int plume_len = (boost > 0.02f) ? (3 + (int)(boost * 11.0f)) : 0;
+    int glow_y1 = 3 + (int)(boost * 3.0f);
+
     for (int side = -1; side <= 1; side += 2) {
         int tx = cx + side * 4;
         int ty = cy + 3 + (int)((float)(side * 4) * bank);
 
-        put_px(tx, ty, 200, 248, 255);
-        put_px(tx + side, ty, 90, 220, 255);
+        int core_r = (int)lerp_f(200.0f, 255.0f, boost) - (int)(65.0f * brake);
+        int core_g = (int)lerp_f(248.0f, 255.0f, boost) - (int)(45.0f * brake);
+        int core_b = 255 - (int)(30.0f * brake);
+        put_px(tx, ty, core_r, core_g, core_b);
+        put_px(tx + side, ty,
+               90 + (int)(95.0f * boost) - (int)(35.0f * brake),
+               220 + (int)(35.0f * boost) - (int)(40.0f * brake),
+               255 - (int)(25.0f * brake));
 
-        for (int gy = -2; gy <= 3; gy++) {
+        /* Tapered afterburner ion plume trailing beneath each nozzle during boost */
+        if (plume_len > 0) {
+            float sway_k = (c->curve + c->steer * 0.6f) * 3.2f;
+            for (int py_off = 1; py_off <= plume_len; py_off++) {
+                float u = (float)py_off / (float)(plume_len + 1);
+                float k = (1.0f - u) * (1.0f - u) * boost * enter
+                        * (0.90f + 0.10f * fast_sin(c->t * 12.0f + (float)(py_off + side)));
+                int px = tx - (int)(sway_k * u * u);
+                int py = ty + py_off;
+
+                blend_add(px, py,
+                          (int)(165.0f * k),
+                          (int)(235.0f * k),
+                          (int)(255.0f * k));
+                if (u < 0.65f) {
+                    float edge_k = k * 0.55f;
+                    blend_add(px - 1, py, (int)(45.0f * edge_k), (int)(175.0f * edge_k), (int)(245.0f * edge_k));
+                    blend_add(px + 1, py, (int)(45.0f * edge_k), (int)(175.0f * edge_k), (int)(245.0f * edge_k));
+                }
+            }
+        }
+
+        for (int gy = -2; gy <= glow_y1; gy++) {
             for (int gx = -2; gx <= 2; gx++) {
                 float d2 = (float)(gx * gx + gy * gy);
                 float glow = (1.0f / (1.0f + d2 * 0.75f)) * pulse * enter;
                 blend_add(tx + gx, ty + gy,
-                          (int)(35.0f * glow),
-                          (int)(145.0f * glow),
+                          (int)((35.0f + 55.0f * boost) * glow),
+                          (int)((145.0f + 45.0f * boost) * glow),
                           (int)(205.0f * glow));
             }
         }
@@ -1885,7 +1944,7 @@ static void draw_vehicle(const FrameCtx *c) {
 
 /* --- Main continuous multi-scene journey pipeline --- */
 
-static void init_frame_ctx(float t, float s, FrameCtx *c) {
+static void init_frame_ctx(float t, float jt, float s, float thr, FrameCtx *c) {
     c->w           = fb_w;
     c->h           = fb_h;
     c->horizon     = (fb_h * BASE_HORIZON + BASE_H / 2) / BASE_H;
@@ -1895,15 +1954,17 @@ static void init_frame_ctx(float t, float s, FrameCtx *c) {
     c->cam_scale   = (c->ground_h / BASE_GROUND_H) / c->w_scale;
 
     c->t           = t;
+    c->journey_t   = jt;
     c->steer       = clamp_f(s, -1.0f, 1.0f);
+    c->throttle    = clamp_f(thr, -1.0f, 1.0f);
     c->ship_enter  = smoothstep(0.0f, 1.3f, t);
     c->world_vis   = smoothstep(0.0f, 3.0f, t);
     c->birds_vis   = smoothstep(2.5f, 5.5f, t);
 
-    get_scene_weights(t, &c->w_val, &c->w_coast, &c->w_alp);
+    get_scene_weights(jt, &c->w_val, &c->w_coast, &c->w_alp);
 
-    c->curve       = c->world_vis * (fast_sin(t * 0.24f) * 1.0f + fast_sin(t * 0.11f + 1.1f) * 0.55f);
-    c->curve_drift = c->world_vis * (fast_sin(t * 0.11f) * 2.4f + c->steer * 0.45f);
+    c->curve       = c->world_vis * (fast_sin(jt * 0.24f) * 1.0f + fast_sin(jt * 0.11f + 1.1f) * 0.55f);
+    c->curve_drift = c->world_vis * (fast_sin(jt * 0.11f) * 2.4f + c->steer * 0.45f);
     c->sun_x       = (float)fb_w * 0.7375f - c->curve_drift * 5.0f * c->w_scale;
 
     c->fog_r = (int)scene_mix(c, 8.0f,  54.0f, 14.0f);
@@ -1911,9 +1972,9 @@ static void init_frame_ctx(float t, float s, FrameCtx *c) {
     c->fog_b = (int)scene_mix(c, 76.0f, 68.0f, 86.0f);
 }
 
-static void render_journey(float t, float s) {
+static void render_journey(float t, float jt, float s, float thr) {
     FrameCtx ctx;
-    init_frame_ctx(t, s, &ctx);
+    init_frame_ctx(t, jt, s, thr, &ctx);
 
     draw_sky(&ctx);
     draw_stars(&ctx);
@@ -1978,38 +2039,57 @@ uint32_t resize(int vw, int vh) {
     return ((uint32_t)fb_w << 16) | (uint32_t)fb_h;
 }
 
-void on_ptr(int type, int id, float x, float vw) {
+void on_ptr(int type, int id, float x, float y, float vw, float vh) {
     if (type == 0) {
-        if (!drag_active && x == x) {
+        if (!drag_active && x == x && y == y) {
             drag_active = 1;
             drag_id = id;
             drag_start_x = x;
+            drag_start_y = y;
             drag_start_steer = steer;
+            drag_start_throttle = throttle;
         }
     } else if (type == 1) {
-        if (drag_active && drag_id == id && x == x) {
-            float span = (vw > 0.0f ? vw : 320.0f) * 0.45f;
-            if (span < 120.0f) span = 120.0f;
-            target_steer = clamp_f(drag_start_steer + (x - drag_start_x) / span, -1.0f, 1.0f);
+        if (drag_active && drag_id == id && x == x && y == y) {
+            float span_x = (vw > 0.0f ? vw : 320.0f) * 0.45f;
+            if (span_x < 120.0f) span_x = 120.0f;
+            target_steer = clamp_f(drag_start_steer + (x - drag_start_x) / span_x, -1.0f, 1.0f);
+
+            /* Drag up accelerates (+1), drag down decelerates (-1), with vertical deadzone */
+            float dy = drag_start_y - y;
+            float eff_dy = 0.0f;
+            if (dy > 12.0f) eff_dy = dy - 12.0f;
+            else if (dy < -12.0f) eff_dy = dy + 12.0f;
+            float span_y = (vh > 0.0f ? vh : 180.0f) * 0.35f;
+            if (span_y < 90.0f) span_y = 90.0f;
+            target_throttle = clamp_f(drag_start_throttle + eff_dy / span_y, -1.0f, 1.0f);
         }
     } else {
         if (drag_active && drag_id == id) {
             drag_active = 0;
             if (!key_left && !key_right) target_steer = 0.0f;
+            if (!key_up && !key_down) target_throttle = 0.0f;
         }
     }
 }
 
 void on_key(int dir, int down) {
-    if (dir < 0) {
+    if (dir == -1) {
         key_left = (down != 0);
-    } else if (dir > 0) {
+    } else if (dir == 1) {
         key_right = (down != 0);
+    } else if (dir == 2) {
+        key_up = (down != 0);
+    } else if (dir == -2) {
+        key_down = (down != 0);
     } else {
         key_left = 0;
         key_right = 0;
+        key_up = 0;
+        key_down = 0;
         drag_active = 0;
         target_steer = 0.0f;
+        target_throttle = 0.0f;
     }
 }
 
@@ -2039,6 +2119,13 @@ int tick(float dt) {
         target_steer = 0.0f;
     }
 
+    int thr_dir = key_up - key_down;
+    if (thr_dir != 0) {
+        target_throttle = clamp_f(target_throttle + (float)thr_dir * step * 1.8f, -1.0f, 1.0f);
+    } else if (!drag_active) {
+        target_throttle = 0.0f;
+    }
+
     float k = step * 4.5f;
     if (k > 1.0f) k = 1.0f;
     steer += (target_steer - steer) * k;
@@ -2046,6 +2133,22 @@ int tick(float dt) {
         steer = 0.0f;
     }
 
-    render_journey(elapsed, steer);
+    float tk = step * (target_throttle == 0.0f ? 2.8f : 4.5f);
+    if (tk > 1.0f) tk = 1.0f;
+    throttle += (target_throttle - throttle) * tk;
+    if (target_throttle == 0.0f && throttle > -0.0005f && throttle < 0.0005f) {
+        throttle = 0.0f;
+    }
+
+    /* Integrate spatial journey time smoothly so scenes and blocks stay synchronized */
+    float speed_mult = (throttle >= 0.0f)
+        ? (1.0f + throttle * 0.90f)
+        : (1.0f + throttle * 0.55f);
+    journey_t += step * speed_mult;
+    if (journey_t > 45045.0f) {
+        journey_t -= 45000.0f;
+    }
+
+    render_journey(elapsed, journey_t, steer, throttle);
     return 1;
 }
