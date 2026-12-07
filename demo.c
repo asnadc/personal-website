@@ -99,14 +99,14 @@ typedef struct {
     float val_b0, val_bk, cst_b0, cst_bk, alp_b0, alp_bk;
 } RidgeStyle;
 
-/* Frame-hoisted biome-blended ridge shading parameters */
+/* Frame-hoisted scene-blended ridge shading parameters */
 typedef struct {
     float snow_lo, snow_hi, snow_mult;
     float snow_r, snow_g, snow_b;
     float r0, rk, g0, gk, b0, bk;
 } RidgeColors;
 
-/* Biome-specific architectural material palette */
+/* Scene-specific architectural material palette */
 typedef struct {
     float fr, fg, fb_c;     /* Front facade base */
     float sr, sg, sb_c;     /* Road-facing side facade */
@@ -198,8 +198,8 @@ static float hash_f(uint32_t seed) {
     return (float)(hash_u32(seed) & 0xFFFFu) / 65535.0f;
 }
 
-/* Smooth periodic biome weights summing to 1.0: Valley -> Coast -> Alpine */
-static void get_biomes(float t, float *w_val, float *w_coast, float *w_alp) {
+/* Smooth periodic scene weights summing to 1.0: Valley -> Coast -> Alpine */
+static void get_scene_weights(float t, float *w_val, float *w_coast, float *w_alp) {
     if (t < 0.0f) t = 0.0f;
     float ct = wrap_f(t, CYCLE_LEN);
 
@@ -212,7 +212,7 @@ static void get_biomes(float t, float *w_val, float *w_coast, float *w_alp) {
     *w_val   = 1.0f - *w_coast - *w_alp;
 }
 
-static float biome_mix(const FrameCtx *c, float val, float coast, float alp) {
+static float scene_mix(const FrameCtx *c, float val, float coast, float alp) {
     return c->w_val * val + c->w_coast * coast + c->w_alp * alp;
 }
 
@@ -288,10 +288,10 @@ static void draw_sky(const FrameCtx *c) {
         { 35,  95, 200 }
     };
 
-    float copper_strength = lerp_f(1.0f, biome_mix(c, 0.34f, 0.12f, 0.08f), c->world_vis);
-    float hg_r = lerp_f(42.0f,  biome_mix(c, 54.0f,  165.0f, 48.0f),  c->world_vis);
-    float hg_g = lerp_f(175.0f, biome_mix(c, 175.0f, 88.0f,  165.0f), c->world_vis);
-    float hg_b = lerp_f(215.0f, biome_mix(c, 195.0f, 76.0f,  210.0f), c->world_vis);
+    float copper_strength = lerp_f(1.0f, scene_mix(c, 0.34f, 0.12f, 0.08f), c->world_vis);
+    float hg_r = lerp_f(42.0f,  scene_mix(c, 54.0f,  165.0f, 48.0f),  c->world_vis);
+    float hg_g = lerp_f(175.0f, scene_mix(c, 175.0f, 88.0f,  165.0f), c->world_vis);
+    float hg_b = lerp_f(215.0f, scene_mix(c, 195.0f, 76.0f,  210.0f), c->world_vis);
     int hg_band = (int)(18.0f * sy);
     if (hg_band < 18) hg_band = 18;
 
@@ -299,9 +299,9 @@ static void draw_sky(const FrameCtx *c) {
         float ny = (float)y / (float)c->horizon;
         float ny2 = ny * ny;
 
-        float sky_r = biome_mix(c, 4.0f  + ny2 * 26.0f,  14.0f + ny2 * 96.0f, 2.0f  + ny2 * 14.0f);
-        float sky_g = biome_mix(c, 14.0f + ny2 * 88.0f,  12.0f + ny2 * 48.0f, 10.0f + ny2 * 52.0f);
-        float sky_b = biome_mix(c, 34.0f + ny  * 108.0f, 46.0f + ny  * 68.0f, 28.0f + ny  * 86.0f);
+        float sky_r = scene_mix(c, 4.0f  + ny2 * 26.0f,  14.0f + ny2 * 96.0f, 2.0f  + ny2 * 14.0f);
+        float sky_g = scene_mix(c, 14.0f + ny2 * 88.0f,  12.0f + ny2 * 48.0f, 10.0f + ny2 * 52.0f);
+        float sky_b = scene_mix(c, 34.0f + ny  * 108.0f, 46.0f + ny  * 68.0f, 28.0f + ny  * 86.0f);
 
         int sr = (int)lerp_f(2.0f  + ny2 * 10.0f, sky_r, c->world_vis);
         int sg = (int)lerp_f(8.0f  + ny2 * 52.0f, sky_g, c->world_vis);
@@ -381,7 +381,7 @@ static void draw_shooting_stars(const FrameCtx *c, float vis) {
 }
 
 static void draw_stars(const FrameCtx *c) {
-    float star_vis = lerp_f(1.0f, biome_mix(c, 0.55f, 0.18f, 0.85f), c->world_vis);
+    float star_vis = lerp_f(1.0f, scene_mix(c, 0.55f, 0.18f, 0.85f), c->world_vis);
     float cx = (float)(c->w / 2);
     float cy = (float)c->horizon - 16.0f * c->sky_scale;
     float sx_k = 95.0f * c->w_scale;
@@ -620,17 +620,17 @@ static void draw_cloud_puff(const FrameCtx *c, int cx, int cy, int rx, int ry,
 static void draw_clouds(const FrameCtx *c) {
     if (c->world_vis <= 0.01f) return;
 
-    /* Biome-blended cloud palette: top shadow & lit underside */
-    int tr = (int)biome_mix(c, 14.0f, 58.0f, 22.0f);
-    int tg = (int)biome_mix(c, 34.0f, 34.0f, 46.0f);
-    int tb = (int)biome_mix(c, 68.0f, 74.0f, 76.0f);
+    /* Scene-blended cloud palette: top shadow & lit underside */
+    int tr = (int)scene_mix(c, 14.0f, 58.0f, 22.0f);
+    int tg = (int)scene_mix(c, 34.0f, 34.0f, 46.0f);
+    int tb = (int)scene_mix(c, 68.0f, 74.0f, 76.0f);
 
-    int br = (int)biome_mix(c, 36.0f,  215.0f, 70.0f);
-    int bg = (int)biome_mix(c, 112.0f, 118.0f, 148.0f);
-    int bb = (int)biome_mix(c, 156.0f, 110.0f, 182.0f);
+    int br = (int)scene_mix(c, 36.0f,  215.0f, 70.0f);
+    int bg = (int)scene_mix(c, 112.0f, 118.0f, 148.0f);
+    int bb = (int)scene_mix(c, 156.0f, 110.0f, 182.0f);
 
     /* Keep clouds airy in Alpine pass so Aurora curtains stay prominent */
-    float density = c->world_vis * biome_mix(c, 0.44f, 0.56f, 0.26f);
+    float density = c->world_vis * scene_mix(c, 0.44f, 0.56f, 0.26f);
     float wrap_w = (float)(c->w + 140);
 
     for (int i = 0; i < NUM_CLOUDS; i++) {
@@ -658,7 +658,7 @@ static void draw_clouds(const FrameCtx *c) {
     }
 }
 
-/* --- Parallax mountain silhouettes (biome-aware with snowcaps) --- */
+/* --- Parallax mountain silhouettes (scene-aware with snowcaps) --- */
 
 static void prepare_ridge_colors(const FrameCtx *c, const RidgeStyle *st, RidgeColors *out) {
     out->snow_lo   = st->snow_lo;
@@ -667,12 +667,12 @@ static void prepare_ridge_colors(const FrameCtx *c, const RidgeStyle *st, RidgeC
     out->snow_r    = st->snow_r;
     out->snow_g    = st->snow_g;
     out->snow_b    = st->snow_b;
-    out->r0 = biome_mix(c, st->val_r0, st->cst_r0, st->alp_r0);
-    out->rk = biome_mix(c, st->val_rk, st->cst_rk, st->alp_rk);
-    out->g0 = biome_mix(c, st->val_g0, st->cst_g0, st->alp_g0);
-    out->gk = biome_mix(c, st->val_gk, st->cst_gk, st->alp_gk);
-    out->b0 = biome_mix(c, st->val_b0, st->cst_b0, st->alp_b0);
-    out->bk = biome_mix(c, st->val_bk, st->cst_bk, st->alp_bk);
+    out->r0 = scene_mix(c, st->val_r0, st->cst_r0, st->alp_r0);
+    out->rk = scene_mix(c, st->val_rk, st->cst_rk, st->alp_rk);
+    out->g0 = scene_mix(c, st->val_g0, st->cst_g0, st->alp_g0);
+    out->gk = scene_mix(c, st->val_gk, st->cst_gk, st->alp_gk);
+    out->b0 = scene_mix(c, st->val_b0, st->cst_b0, st->alp_b0);
+    out->bk = scene_mix(c, st->val_bk, st->cst_bk, st->alp_bk);
 }
 
 static void draw_mountain_span(const FrameCtx *c, int x, int top_y, int y_end,
@@ -765,14 +765,14 @@ static void draw_birds(const FrameCtx *c) {
     float birds_vis = c->birds_vis * (1.0f - c->w_alp * 0.85f);
     if (birds_vis <= 0.01f) return;
 
-    /* Biome-blended backlit silhouette and horizon-lit underside base colors */
-    float base_body_r = biome_mix(c, 10.0f, 26.0f, 12.0f);
-    float base_body_g = biome_mix(c, 26.0f, 14.0f, 30.0f);
-    float base_body_b = biome_mix(c, 48.0f, 34.0f, 52.0f);
+    /* Scene-blended backlit silhouette and horizon-lit underside base colors */
+    float base_body_r = scene_mix(c, 10.0f, 26.0f, 12.0f);
+    float base_body_g = scene_mix(c, 26.0f, 14.0f, 30.0f);
+    float base_body_b = scene_mix(c, 48.0f, 34.0f, 52.0f);
 
-    float base_rim_r  = biome_mix(c, 74.0f,  250.0f, 96.0f);
-    float base_rim_g  = biome_mix(c, 202.0f, 170.0f, 234.0f);
-    float base_rim_b  = biome_mix(c, 244.0f, 96.0f,  216.0f);
+    float base_rim_r  = scene_mix(c, 74.0f,  250.0f, 96.0f);
+    float base_rim_g  = scene_mix(c, 202.0f, 170.0f, 234.0f);
+    float base_rim_b  = scene_mix(c, 244.0f, 96.0f,  216.0f);
 
     /* Foreground dynamic flock (5 birds, slots 0..4): incommensurate weaves create
        continuous splitting, overtaking, and regrouping (1..5 birds per cluster) */
@@ -918,18 +918,18 @@ static void draw_ground(const FrameCtx *c) {
     float travel = c->t * TRAVEL_SPEED;
 
     /* Frame-invariant horizon glow palette */
-    float hgr = biome_mix(c, 22.0f,  85.0f, 32.0f);
-    float hgg = biome_mix(c, 95.0f,  46.0f, 95.0f);
-    float hgb = biome_mix(c, 145.0f, 54.0f, 145.0f);
+    float hgr = scene_mix(c, 22.0f,  85.0f, 32.0f);
+    float hgg = scene_mix(c, 95.0f,  46.0f, 95.0f);
+    float hgb = scene_mix(c, 145.0f, 54.0f, 145.0f);
 
-    /* Frame-invariant biome road/edge/dash tint multipliers */
-    float edge_tint_r = biome_mix(c, 24.0f,  185.0f, 95.0f);
-    float edge_tint_g = biome_mix(c, 155.0f, 115.0f, 215.0f);
-    float edge_tint_b = biome_mix(c, 195.0f, 95.0f,  245.0f);
+    /* Frame-invariant scene road/edge/dash tint multipliers */
+    float edge_tint_r = scene_mix(c, 24.0f,  185.0f, 95.0f);
+    float edge_tint_g = scene_mix(c, 155.0f, 115.0f, 215.0f);
+    float edge_tint_b = scene_mix(c, 195.0f, 95.0f,  245.0f);
 
-    float dash_tint_r = biome_mix(c, 18.0f,  140.0f, 70.0f);
-    float dash_tint_g = biome_mix(c, 110.0f, 90.0f,  165.0f);
-    float dash_tint_b = biome_mix(c, 150.0f, 80.0f,  200.0f);
+    float dash_tint_r = scene_mix(c, 18.0f,  140.0f, 70.0f);
+    float dash_tint_g = scene_mix(c, 110.0f, 90.0f,  165.0f);
+    float dash_tint_b = scene_mix(c, 150.0f, 80.0f,  200.0f);
 
     int blend_cyber = (c->world_vis < 1.0f);
     int has_coast   = (c->w_coast > 0.0f);
@@ -969,24 +969,24 @@ static void draw_ground(const FrameCtx *c) {
         int is_cross_mark  = is_cross_major && (block_frac > 0.52f && block_frac < 0.56f);
 
         /* Row-invariant highway & synchronized city surface palettes */
-        float road_r = biome_mix(c, band ? 10.0f : 8.0f,  band ? 24.0f : 20.0f, band ? 26.0f : 22.0f);
-        float road_g = biome_mix(c, band ? 24.0f : 20.0f, band ? 20.0f : 17.0f, band ? 42.0f : 36.0f);
-        float road_b = biome_mix(c, band ? 44.0f : 38.0f, band ? 38.0f : 33.0f, band ? 64.0f : 56.0f);
+        float road_r = scene_mix(c, band ? 10.0f : 8.0f,  band ? 24.0f : 20.0f, band ? 26.0f : 22.0f);
+        float road_g = scene_mix(c, band ? 24.0f : 20.0f, band ? 20.0f : 17.0f, band ? 42.0f : 36.0f);
+        float road_b = scene_mix(c, band ? 44.0f : 38.0f, band ? 38.0f : 33.0f, band ? 64.0f : 56.0f);
 
         /* Urban street tarmac (Valley), coastal avenue (Coast), heated service track (Alpine) */
-        float st_r = biome_mix(c, band ? 7.0f  : 5.0f,  band ? 20.0f : 17.0f, band ? 24.0f : 20.0f);
-        float st_g = biome_mix(c, band ? 18.0f : 15.0f, band ? 16.0f : 13.0f, band ? 40.0f : 35.0f);
-        float st_b = biome_mix(c, band ? 35.0f : 30.0f, band ? 32.0f : 28.0f, band ? 62.0f : 54.0f);
+        float st_r = scene_mix(c, band ? 7.0f  : 5.0f,  band ? 20.0f : 17.0f, band ? 24.0f : 20.0f);
+        float st_g = scene_mix(c, band ? 18.0f : 15.0f, band ? 16.0f : 13.0f, band ? 40.0f : 35.0f);
+        float st_b = scene_mix(c, band ? 35.0f : 30.0f, band ? 32.0f : 28.0f, band ? 62.0f : 54.0f);
 
         /* Sidewalk / promenade curb bordering the highway */
-        float sw_r = biome_mix(c, band ? 16.0f : 13.0f, band ? 44.0f : 38.0f, band ? 68.0f : 58.0f);
-        float sw_g = biome_mix(c, band ? 36.0f : 30.0f, band ? 30.0f : 25.0f, band ? 98.0f : 86.0f);
-        float sw_b = biome_mix(c, band ? 58.0f : 50.0f, band ? 48.0f : 42.0f, band ? 128.0f : 114.0f);
+        float sw_r = scene_mix(c, band ? 16.0f : 13.0f, band ? 44.0f : 38.0f, band ? 68.0f : 58.0f);
+        float sw_g = scene_mix(c, band ? 36.0f : 30.0f, band ? 30.0f : 25.0f, band ? 98.0f : 86.0f);
+        float sw_b = scene_mix(c, band ? 58.0f : 50.0f, band ? 48.0f : 42.0f, band ? 128.0f : 114.0f);
 
         /* Building lot / urban plaza slabs (subtle tonal contrast vs. streets) */
-        float lot_r = biome_mix(c, band ? 11.0f : 9.0f,  band ? 36.0f : 30.0f, band ? 88.0f  : 76.0f);
-        float lot_g = biome_mix(c, band ? 28.0f : 23.0f, band ? 26.0f : 21.0f, band ? 124.0f : 108.0f);
-        float lot_b = biome_mix(c, band ? 46.0f : 40.0f, band ? 42.0f : 35.0f, band ? 156.0f : 140.0f);
+        float lot_r = scene_mix(c, band ? 11.0f : 9.0f,  band ? 36.0f : 30.0f, band ? 88.0f  : 76.0f);
+        float lot_g = scene_mix(c, band ? 28.0f : 23.0f, band ? 26.0f : 21.0f, band ? 124.0f : 108.0f);
+        float lot_b = scene_mix(c, band ? 46.0f : 40.0f, band ? 42.0f : 35.0f, band ? 156.0f : 140.0f);
 
         /* Row-invariant fog-scaled road and lane markings */
         float edge_r = edge_tint_r * fog;
@@ -1483,7 +1483,7 @@ static void draw_crown(int cx, int top_y, int hw, int spire_h, float fog,
 
 /* Assemble a multi-part building from precomputed slot geometry */
 static void draw_kitbash_building(const TierSlot *sl, int sy, int side,
-                                  int tier, int biome_id,
+                                  int tier, int scene_id,
                                   int fog_r, int fog_g, int fog_b,
                                   const ArchPalette *pal) {
     int sx = sl->sx;
@@ -1515,7 +1515,7 @@ static void draw_kitbash_building(const TierSlot *sl, int sy, int side,
         }
     } else if (archetype == 1) {
         /* Tapered arcology / Alpine A-frame with narrow upper deck */
-        int top_hw = (hw * (biome_id == 2 ? 45 : 60)) / 100;
+        int top_hw = (hw * (scene_id == 2 ? 45 : 60)) / 100;
         if (top_hw < 1) top_hw = 1;
         int floors = tier == 0 ? 4 : (tier == 1 ? 7 : 9);
         draw_prism(sx, sy, hw, top_hw, bh, side, fog, fog_r, fog_g, fog_b,
@@ -1544,7 +1544,7 @@ static void draw_kitbash_building(const TierSlot *sl, int sy, int side,
                        pal, seed + 19u);
         }
     } else if (archetype == 3) {
-        /* Terraced civic/coastal pavilion crowned with a geodesic bio-dome */
+        /* Terraced civic/coastal pavilion crowned with a geodesic dome */
         int pod_h = (bh * 3) / 5;
         if (pod_h < 3) pod_h = 3;
         draw_prism(sx, sy, hw, (hw * 9) / 10, pod_h, side, fog, fog_r, fog_g, fog_b,
@@ -1637,14 +1637,14 @@ static void draw_urban_blocks(const FrameCtx *c) {
         float fog = depth_fog(z * c->w_scale);
         if (fog < 0.025f) continue;
 
-        /* Lock biome and urban district at row birth time (zero morphing or sinking) */
+        /* Lock scene and urban district at row birth time (zero morphing or sinking) */
         float row_t = (float)row_id * (BLOCK_SPACING / TRAVEL_SPEED);
         float rv, rc, ra;
-        get_biomes(row_t, &rv, &rc, &ra);
+        get_scene_weights(row_t, &rv, &rc, &ra);
 
-        int biome_id = (rc > 0.50f) ? 1 : ((ra > 0.50f) ? 2 : 0);
-        const ArchPalette *pal = (biome_id == 1) ? &PAL_COAST
-                               : (biome_id == 2 ? &PAL_ALPINE : &PAL_VALLEY);
+        int scene_id = (rc > 0.50f) ? 1 : ((ra > 0.50f) ? 2 : 0);
+        const ArchPalette *pal = (scene_id == 1) ? &PAL_COAST
+                               : (scene_id == 2 ? &PAL_ALPINE : &PAL_VALLEY);
 
         int district_id = floor_i((float)row_id / 6.0f);
         int br_h = (int)(0.16f * px_per_u);
@@ -1680,8 +1680,8 @@ static void draw_urban_blocks(const FrameCtx *c) {
                 int archetype = (int)((h0 >> 4) % 5u);
                 if (zone == 1 && (h0 & 1u)) archetype = 3;
                 if (zone == 2 && archetype == 3) archetype = 1;
-                if (biome_id == 1 && tier == 0) archetype = 3;
-                if (biome_id == 2 && archetype == 4) archetype = 1;
+                if (scene_id == 1 && tier == 0) archetype = 3;
+                if (scene_id == 2 && archetype == 4) archetype = 1;
 
                 float w_u, h_u;
                 if (tier == 0) {
@@ -1694,7 +1694,7 @@ static void draw_urban_blocks(const FrameCtx *c) {
                     w_u = 0.78f + hash_f(seed + 2u) * 0.52f;
                     h_u = (zone == 1 ? 2.05f : 2.65f) + hash_f(seed + 3u) * 1.95f;
                 }
-                if (biome_id == 1) h_u *= 0.82f;
+                if (scene_id == 1) h_u *= 0.82f;
 
                 int hw = (int)(w_u * px_per_u);
                 int bh = (int)(h_u * px_per_u);
@@ -1717,7 +1717,7 @@ static void draw_urban_blocks(const FrameCtx *c) {
             /* Draw outer-to-inner (tier 2 -> bridge -> tier 1 -> bridge -> tier 0) */
             for (int tier = 2; tier >= 0; tier--) {
                 if (slots[tier].present) {
-                    draw_kitbash_building(&slots[tier], sy, side, tier, biome_id,
+                    draw_kitbash_building(&slots[tier], sy, side, tier, scene_id,
                                           c->fog_r, c->fog_g, c->fog_b, pal);
                 }
 
@@ -1725,8 +1725,8 @@ static void draw_urban_blocks(const FrameCtx *c) {
                 if (tier > 0 && br_h >= 2 && slots[tier].present && slots[tier - 1].present) {
                     uint32_t bh_hash = hash_u32(slots[tier].seed ^ 0x51a7u);
                     int want_bridge = (tier == 2)
-                        ? ((zone == 0 || biome_id == 2) && (bh_hash & 3u) == 0u)
-                        : ((zone != 1 || biome_id == 2) && (bh_hash & 1u) == 0u);
+                        ? ((zone == 0 || scene_id == 2) && (bh_hash & 3u) == 0u)
+                        : ((zone != 1 || scene_id == 2) && (bh_hash & 1u) == 0u);
                     if (want_bridge) {
                         int min_h = slots[tier].bh < slots[tier - 1].bh
                                   ? slots[tier].bh : slots[tier - 1].bh;
@@ -1745,7 +1745,7 @@ static void draw_urban_blocks(const FrameCtx *c) {
     }
 }
 
-/* --- Gentle drifting alpine snow (Alpine biome) --- */
+/* --- Gentle drifting alpine snow (Aurora Alpine scene) --- */
 
 static void draw_snow(const FrameCtx *c) {
     if (c->w_alp <= 0.01f) return;
@@ -1883,7 +1883,7 @@ static void draw_vehicle(const FrameCtx *c) {
     }
 }
 
-/* --- Main continuous multi-biome journey pipeline --- */
+/* --- Main continuous multi-scene journey pipeline --- */
 
 static void init_frame_ctx(float t, float s, FrameCtx *c) {
     c->w           = fb_w;
@@ -1900,15 +1900,15 @@ static void init_frame_ctx(float t, float s, FrameCtx *c) {
     c->world_vis   = smoothstep(0.0f, 7.5f, t);
     c->birds_vis   = smoothstep(2.5f, 5.5f, t);
 
-    get_biomes(t, &c->w_val, &c->w_coast, &c->w_alp);
+    get_scene_weights(t, &c->w_val, &c->w_coast, &c->w_alp);
 
     c->curve       = c->world_vis * (fast_sin(t * 0.24f) * 1.0f + fast_sin(t * 0.11f + 1.1f) * 0.55f);
     c->curve_drift = c->world_vis * (fast_sin(t * 0.11f) * 2.4f + c->steer * 0.45f);
     c->sun_x       = (float)fb_w * 0.7375f - c->curve_drift * 5.0f * c->w_scale;
 
-    c->fog_r = (int)biome_mix(c, 8.0f,  54.0f, 14.0f);
-    c->fog_g = (int)biome_mix(c, 46.0f, 34.0f, 52.0f);
-    c->fog_b = (int)biome_mix(c, 76.0f, 68.0f, 86.0f);
+    c->fog_r = (int)scene_mix(c, 8.0f,  54.0f, 14.0f);
+    c->fog_g = (int)scene_mix(c, 46.0f, 34.0f, 52.0f);
+    c->fog_b = (int)scene_mix(c, 76.0f, 68.0f, 86.0f);
 }
 
 static void render_journey(float t, float s) {
