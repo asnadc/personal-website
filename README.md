@@ -24,27 +24,6 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 * **Assets:** URL-encoded inline SVG favicon and native system fonts
 * **External Dependencies:** None
 
-## Implementation Details
-
-### Software Rasterizer & Simulation (`demo.c`)
-All visuals, viewport sizing, frame pacing, timing, and steering physics are computed in C into a static RGBA framebuffer (`uint32_t fb[MAX_PIXELS]`) through a modular per-frame pipeline (`FrameCtx`), avoiding GPU driver inconsistencies while maintaining an authentic retro-demoscene aesthetic.
-* **Continuous Multi-Scene Journey:** A smooth 45-second loop without hard cuts or harsh flashing, morphing seamlessly across three landscapes:
-  * **Twilight Valley:** Amiga metallic Copperbars, 3D starfield, curving perspective highway, parallax mountains, gliding birds, and a multi-tier cityscape on a synchronized street grid.
-  * **Sunset Coast:** Multi-stop retro sunset disk with scan-slices and horizon glare, warm-accented terraced buildings and avenues on the left, and shimmering ocean with sun reflection and shoreline foam on the right.
-  * **Aurora Alpine:** Flowing Aurora Borealis curtains, snow-capped peaks, frosted research towers and A-frame complexes linked by enclosed skybridges over service tracks, and gentle drifting snowfall.
-* **Procedural Multi-Tier Urbanism & Street Grid:** Roadside structures span three lateral depth tiers rendered outer-to-inner for natural occlusion without a Z-buffer, grouped into scene-locked districts (Downtown, Civic Campus, Industrial). Parametric kitbashing combines tapered two-face 3D prisms (including angled rooflines with matching edge/snow highlights), geodesic domes, elevated skybridges, rooftop crowns (spires, twin masts, helipad decks), local-space facade styles, and contact shadows, all aligned to parallel avenues and district cross-streets via shared perspective constants.
-* **Atmosphere & Craft:** Rear third-person hover-glider with banking tilt, ground shadow, twin ion thrusters (with tapered afterburner plumes under boost and subtle wing-edge airbrake accents under braking), and speed-reactive aerodynamic wingtip contrails, paired with two-layer stratified parallax clouds, occasional shooting stars, 4×4 Bayer ordered dithering, and subtle scanlines.
-* **Adaptive Aspect Framing:** Renders at `320×180` on 16:9+ widescreen displays and dynamically adapts the logical framebuffer dimensions on narrower or portrait viewports while holding the pixel budget near `57.6k` pixels with isotropic perspective scaling. Built-in resize hysteresis absorbs minor mobile browser chrome height changes without reallocating the canvas.
-* **Interactive Physics:** Handles 2D relative drag controls (horizontal steering and vertical boost/brake throttle with a vertical deadzone on desktop mouse drag or mobile touch drag) alongside gradual `ArrowLeft`/`ArrowRight` steering and `ArrowUp`/`ArrowDown` throttle directly in WebAssembly. Both axes smoothly recenter on release, while an integrated spatial journey clock (`journey_t`) keeps road curves, urban blocks, starfield streaks, and scene transitions synchronized across speed changes (`0.45×` to `1.90×`).
-* **Deterministic Math & CPU Efficiency:** Custom O(1) trigonometric approximations, freestanding square root, and integer hashing with no external math library, paired with hoisted loop invariants, incremental ground stepping, direct pointer-walk vertical spans, overdraw-free mountain rendering, NaN-safe timing/input guards, bounded long-session time wrapping, and C-driven `<= 60 Hz` frame pacing for high-refresh-rate mobile displays.
-
-### Thin DOM Bridge (`template.html`)
-JavaScript is kept to the strict browser-API minimum: decoding the Wasm module, mapping linear memory to an `ImageData` buffer, forwarding raw DOM events, and driving `requestAnimationFrame`.
-* **Early Bailout:** Bot detection (`navigator.userAgent`), `prefers-reduced-motion`, and `WebAssembly` support are checked *before* decoding or instantiating the binary.
-* **Graceful Fallback:** Crawlers, reduced-motion users, no-JS environments, and failed Wasm/Canvas initializations silently hide the canvas and fall back to an instant static CSS gradient background and fully readable HTML with zero layout shift.
-* **Resource Management:** Opaque Canvas 2D (`{ alpha: false }`) avoids redundant compositor alpha blending, `ctx.putImageData` is skipped whenever C-driven pacing throttles high-refresh-rate ticks, deterministic `start`/`stop` lifecycle tied to `visibilitychange` prevents background CPU usage and resets active inputs, and frame delta-time clamping (`dt <= 0.1s` in C) avoids animation jumps after switching tabs.
-* **Accessibility & Semantics:** Decorative canvas, overlay, and separators are hidden from assistive technologies (`aria-hidden="true"`), `touch-action: pinch-zoom` and `overscroll-behavior: none` preserve accessible pinch-to-zoom while preventing accidental mobile pull-to-refresh during vertical drag, links provide high-contrast `:focus-visible` keyboard outlines, and official profile links carry `rel="me"`.
-
 ## Project Structure
 
 ```text
