@@ -202,13 +202,12 @@ impl Framebuffer {
         if x1 < 0 || x0 >= self.w {
             return;
         }
-        let x0 = x0.max(0) as usize;
-        let x1 = x1.min(self.w - 1) as usize;
+        let row_off = (y * self.w) as usize;
+        let start = row_off + x0.max(0) as usize;
+        let end = row_off + x1.min(self.w - 1) as usize;
         let scan = scan_factor(y);
         let col = Abgr::from_scanned_rgb(r, g, b, scan).0;
-        if let Some(row) = self.row_mut(y)
-            && let Some(span) = row.get_mut(x0..=x1)
-        {
+        if let Some(span) = self.pixels.get_mut(start..=end) {
             span.fill(col);
         }
     }

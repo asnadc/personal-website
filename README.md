@@ -17,8 +17,8 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ## Technical Stack
 
-* **Engine:** Freestanding `#![no_std]` Rust (Edition 2024, zero crates, zero `libm`, zero `wasm-bindgen`, panic-free release paths with no formatting/panic strings in the output binary)
-* **Compilation Target:** WebAssembly Core 1.0 (`wasm32v1-none` with `+nontrapping-fptoint`), size-optimized with `opt-level = "z"`, fat LTO, single codegen unit, `--gc-sections`, `--strip-all`, a bounded 16 KB stack placed before static data (`--stack-first`, `-zstack-size=16384`), BSS-placed static framebuffer, and optional `wasm-opt` (`--mvp-features --enable-nontrapping-float-to-int --converge`) post-processing
+* **Engine:** Freestanding `#![no_std]` Rust (Edition 2024, zero crates, zero `libm`, zero `wasm-bindgen`, panic-free release paths with zero `unreachable` traps or formatting strings in the compiled binary)
+* **Compilation Target:** WebAssembly Core 1.0 (`wasm32v1-none` with `+nontrapping-fptoint`), size-optimized with `opt-level = "z"`, fat LTO, single codegen unit, `panic = "abort"`, `--gc-sections`, `--strip-all`, a bounded 16 KB stack placed before static data (`--stack-first`, `-zstack-size=16384`), BSS-placed static framebuffer, compact `u8` `.rodata` palettes, and optional `wasm-opt` (`--mvp-features --enable-nontrapping-float-to-int --converge`) post-processing
 * **Graphics:** Adaptive RGBA software framebuffer in static linear memory (`320×180` on widescreen 16:9+, dynamically matched to the viewport aspect ratio near a `57.6k`-pixel budget on narrower/portrait screens within a `65,536`-pixel static buffer), blitted zero-copy to an opaque Canvas 2D (`{ alpha: false }`, `image-rendering: pixelated`)
 * **Verification:** Host test suite (`cargo test`) covering math primitives, viewport resize/hysteresis, input physics, and bit-exact golden-frame hashes across all biomes and control states
 * **Packaging:** Portable Base64-inlined Wasm assembled, stream-injected, validated, and atomically written into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
@@ -30,6 +30,7 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 ```text
 .
 ├── Cargo.toml           # Crate manifest, release size profile, and lints
+├── Cargo.lock           # Reproducible build lockfile (zero external dependencies)
 ├── .cargo/config.toml   # wasm32v1-none target features and linker flags
 ├── src/
 │   ├── lib.rs           # C-ABI Wasm exports, BSS engine state, and panic handler
@@ -55,6 +56,7 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 ## Build & Usage
 
 ### Requirements
+
 * Rust `1.100+` with the `wasm32v1-none` target (`rustup target add wasm32v1-none`)
 * A Linux / Unix environment with `bash`, `base64`, and `awk`
 * Optional: `wasm-opt` (Binaryen) for additional WebAssembly size reduction
@@ -70,6 +72,7 @@ chmod +x build.sh
 ```
 
 ### Run
+
 Open `index.html` directly in any browser (`file://` works out of the box), or serve `index.html`, `robots.txt`, and `LICENSE` from any static web root.
 
 ## License

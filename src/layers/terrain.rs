@@ -7,31 +7,32 @@ use crate::fb::{BASE_GROUND_H, Framebuffer};
 use crate::math::{depth_fog, fast_sin, floor_i, lerp_f, smoothstep};
 use crate::scene::{BLOCK_SPACING, DEPTH_BASE, FrameCtx, GROUND_X_SCALE, TRAVEL_SPEED};
 
+/// Compact `.rodata` ridge specification (integer RGB channels stored as `u8`).
 struct RidgeStyle {
     snow_lo: f32,
     snow_hi: f32,
     snow_mult: f32,
-    snow_r: f32,
-    snow_g: f32,
-    snow_b: f32,
-    val_r0: f32,
-    val_rk: f32,
-    cst_r0: f32,
-    cst_rk: f32,
-    alp_r0: f32,
-    alp_rk: f32,
-    val_g0: f32,
-    val_gk: f32,
-    cst_g0: f32,
-    cst_gk: f32,
-    alp_g0: f32,
-    alp_gk: f32,
-    val_b0: f32,
-    val_bk: f32,
-    cst_b0: f32,
-    cst_bk: f32,
-    alp_b0: f32,
-    alp_bk: f32,
+    snow_r: u8,
+    snow_g: u8,
+    snow_b: u8,
+    val_r0: u8,
+    val_rk: u8,
+    cst_r0: u8,
+    cst_rk: u8,
+    alp_r0: u8,
+    alp_rk: u8,
+    val_g0: u8,
+    val_gk: u8,
+    cst_g0: u8,
+    cst_gk: u8,
+    alp_g0: u8,
+    alp_gk: u8,
+    val_b0: u8,
+    val_bk: u8,
+    cst_b0: u8,
+    cst_bk: u8,
+    alp_b0: u8,
+    alp_bk: u8,
 }
 
 /// Frame-hoisted scene-blended ridge shading parameters.
@@ -56,39 +57,64 @@ impl RidgeColors {
             snow_lo: st.snow_lo,
             snow_hi: st.snow_hi,
             snow_mult: st.snow_mult,
-            snow_r: st.snow_r,
-            snow_g: st.snow_g,
-            snow_b: st.snow_b,
-            r0: c.scene_mix(st.val_r0, st.cst_r0, st.alp_r0),
-            rk: c.scene_mix(st.val_rk, st.cst_rk, st.alp_rk),
-            g0: c.scene_mix(st.val_g0, st.cst_g0, st.alp_g0),
-            gk: c.scene_mix(st.val_gk, st.cst_gk, st.alp_gk),
-            b0: c.scene_mix(st.val_b0, st.cst_b0, st.alp_b0),
-            bk: c.scene_mix(st.val_bk, st.cst_bk, st.alp_bk),
+            snow_r: f32::from(st.snow_r),
+            snow_g: f32::from(st.snow_g),
+            snow_b: f32::from(st.snow_b),
+            r0: c.scene_mix(
+                f32::from(st.val_r0),
+                f32::from(st.cst_r0),
+                f32::from(st.alp_r0),
+            ),
+            rk: c.scene_mix(
+                f32::from(st.val_rk),
+                f32::from(st.cst_rk),
+                f32::from(st.alp_rk),
+            ),
+            g0: c.scene_mix(
+                f32::from(st.val_g0),
+                f32::from(st.cst_g0),
+                f32::from(st.alp_g0),
+            ),
+            gk: c.scene_mix(
+                f32::from(st.val_gk),
+                f32::from(st.cst_gk),
+                f32::from(st.alp_gk),
+            ),
+            b0: c.scene_mix(
+                f32::from(st.val_b0),
+                f32::from(st.cst_b0),
+                f32::from(st.alp_b0),
+            ),
+            bk: c.scene_mix(
+                f32::from(st.val_bk),
+                f32::from(st.cst_bk),
+                f32::from(st.alp_bk),
+            ),
         }
     }
 }
 
-struct MountainSpan {
+fn draw_mountain_span(
+    c: &FrameCtx,
+    fb: &mut Framebuffer,
     x: i32,
     top_y: i32,
     y_end: i32,
     denom: f32,
-}
-
-fn draw_mountain_span(c: &FrameCtx, fb: &mut Framebuffer, span: MountainSpan, rc: &RidgeColors) {
-    let y_start = span.top_y.max(0);
-    let y_end = span.y_end.min(c.h - 1);
+    rc: &RidgeColors,
+) {
+    let y_start = top_y.max(0);
+    let y_end = y_end.min(c.h - 1);
     if y_start > y_end {
         return;
     }
 
-    let inv_denom = 1.0 / span.denom;
+    let inv_denom = 1.0 / denom;
     let snow_k = c.weights.alpine * rc.snow_mult;
     let has_snow = snow_k > 0.005;
 
-    fb.for_each_col_px(span.x, y_start, y_end, |y, px| {
-        let k = (y - span.top_y) as f32 * inv_denom;
+    fb.for_each_col_px(x, y_start, y_end, |y, px| {
+        let k = (y - top_y) as f32 * inv_denom;
         let mut r = rc.r0 + k * rc.rk;
         let mut g = rc.g0 + k * rc.gk;
         let mut b = rc.b0 + k * rc.bk;
@@ -109,54 +135,54 @@ const FAR_RIDGE: RidgeStyle = RidgeStyle {
     snow_lo: 0.18,
     snow_hi: 0.45,
     snow_mult: 1.0,
-    snow_r: 175.0,
-    snow_g: 215.0,
-    snow_b: 235.0,
-    val_r0: 4.0,
-    val_rk: 6.0,
-    cst_r0: 24.0,
-    cst_rk: 16.0,
-    alp_r0: 16.0,
-    alp_rk: 14.0,
-    val_g0: 26.0,
-    val_gk: 24.0,
-    cst_g0: 18.0,
-    cst_gk: 14.0,
-    alp_g0: 34.0,
-    alp_gk: 24.0,
-    val_b0: 54.0,
-    val_bk: 36.0,
-    cst_b0: 46.0,
-    cst_bk: 24.0,
-    alp_b0: 64.0,
-    alp_bk: 34.0,
+    snow_r: 175,
+    snow_g: 215,
+    snow_b: 235,
+    val_r0: 4,
+    val_rk: 6,
+    cst_r0: 24,
+    cst_rk: 16,
+    alp_r0: 16,
+    alp_rk: 14,
+    val_g0: 26,
+    val_gk: 24,
+    cst_g0: 18,
+    cst_gk: 14,
+    alp_g0: 34,
+    alp_gk: 24,
+    val_b0: 54,
+    val_bk: 36,
+    cst_b0: 46,
+    cst_bk: 24,
+    alp_b0: 64,
+    alp_bk: 34,
 };
 
 const NEAR_RIDGE: RidgeStyle = RidgeStyle {
     snow_lo: 0.12,
     snow_hi: 0.32,
     snow_mult: 0.8,
-    snow_r: 150.0,
-    snow_g: 198.0,
-    snow_b: 224.0,
-    val_r0: 3.0,
-    val_rk: 4.0,
-    cst_r0: 16.0,
-    cst_rk: 10.0,
-    alp_r0: 10.0,
-    alp_rk: 10.0,
-    val_g0: 18.0,
-    val_gk: 14.0,
-    cst_g0: 12.0,
-    cst_gk: 10.0,
-    alp_g0: 24.0,
-    alp_gk: 18.0,
-    val_b0: 34.0,
-    val_bk: 22.0,
-    cst_b0: 30.0,
-    cst_bk: 16.0,
-    alp_b0: 46.0,
-    alp_bk: 24.0,
+    snow_r: 150,
+    snow_g: 198,
+    snow_b: 224,
+    val_r0: 3,
+    val_rk: 4,
+    cst_r0: 16,
+    cst_rk: 10,
+    alp_r0: 10,
+    alp_rk: 10,
+    val_g0: 18,
+    val_gk: 14,
+    cst_g0: 12,
+    cst_gk: 10,
+    alp_g0: 24,
+    alp_gk: 18,
+    val_b0: 34,
+    val_bk: 22,
+    cst_b0: 30,
+    cst_bk: 16,
+    alp_b0: 46,
+    alp_bk: 24,
 };
 
 /// Layer 6: two parallax mountain ridges with Alpine snowcaps and Coast right-side masking.
@@ -198,26 +224,14 @@ pub fn draw_mountains(c: &FrameCtx, fb: &mut Framebuffer) {
 
         // Draw only the visible upper portion of the far ridge (no overdraw).
         let far_end = (top_near - 1).min(c.horizon);
+        draw_mountain_span(c, fb, x, top_far, far_end, h_far * m_scale + 1.0, &far_col);
         draw_mountain_span(
             c,
             fb,
-            MountainSpan {
-                x,
-                top_y: top_far,
-                y_end: far_end,
-                denom: h_far * m_scale + 1.0,
-            },
-            &far_col,
-        );
-        draw_mountain_span(
-            c,
-            fb,
-            MountainSpan {
-                x,
-                top_y: top_near,
-                y_end: c.horizon,
-                denom: h_near * m_scale + 1.0,
-            },
+            x,
+            top_near,
+            c.horizon,
+            h_near * m_scale + 1.0,
             &near_col,
         );
     }

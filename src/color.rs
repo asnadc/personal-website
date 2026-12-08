@@ -20,21 +20,6 @@ pub const fn bayer_row(y: i32) -> [i8; 4] {
     }
 }
 
-/// Unpacked signed RGB triplet used by lighting and shading passes.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub struct Rgb {
-    pub r: i32,
-    pub g: i32,
-    pub b: i32,
-}
-
-impl Rgb {
-    #[inline]
-    pub const fn new(r: i32, g: i32, b: i32) -> Self {
-        Self { r, g, b }
-    }
-}
-
 /// Packed 32-bit little-endian ABGR pixel (`0xFFBBGGRR`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(transparent)]
@@ -81,6 +66,7 @@ impl Abgr {
         )
     }
 
+    #[inline]
     pub const fn blend_add(self, ar: i32, ag: i32, ab: i32) -> Self {
         let p = self.0;
         let r = (p & 0xFF) as i32 + ar;
@@ -89,6 +75,7 @@ impl Abgr {
         Self::from_rgb(r, g, b)
     }
 
+    #[inline]
     pub fn blend_alpha(self, sr: i32, sg: i32, sb: i32, mut a: f32) -> Self {
         if a > 1.0 {
             a = 1.0;

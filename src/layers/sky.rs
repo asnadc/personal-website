@@ -1,7 +1,7 @@
 //! Sky rendering layers: gradient + Amiga copperbars, 3D starfield + shooting
 //! stars, alpine aurora curtains, sunset coast disk, and stratified parallax clouds.
 
-use crate::color::{Abgr, Rgb, bayer_row, scan_factor};
+use crate::color::{Abgr, bayer_row, scan_factor};
 use crate::fb::Framebuffer;
 use crate::math::{clamp_f, fast_sin, floor_i, hash_f, hash_u32, lerp_f, smoothstep, wrap_f};
 use crate::scene::{FrameCtx, NUM_CLOUDS, NUM_STARS};
@@ -414,66 +414,58 @@ pub fn draw_sunset_sun(c: &FrameCtx, fb: &mut Framebuffer) {
     }
 }
 
-#[derive(Copy, Clone)]
-struct CloudPalette {
-    top: Rgb,
-    bottom: Rgb,
-}
-
-#[derive(Copy, Clone)]
-struct CloudPuff {
+/// Scalar parameters avoid linear-memory stack spills on `wasm32`.
+#[allow(clippy::too_many_arguments)]
+fn draw_cloud_puff(
+    c: &FrameCtx,
+    fb: &mut Framebuffer,
     cx: i32,
     cy: i32,
     rx: i32,
     ry: i32,
-}
-
-fn draw_cloud_puff(
-    c: &FrameCtx,
-    fb: &mut Framebuffer,
-    puff: CloudPuff,
-    pal: CloudPalette,
+    top_r: i32,
+    top_g: i32,
+    top_b: i32,
+    bot_r: i32,
+    bot_g: i32,
+    bot_b: i32,
     alpha: f32,
 ) {
-    if puff.cx + puff.rx < 0
-        || puff.cx - puff.rx >= c.w
-        || puff.cy + puff.ry < 0
-        || puff.cy - puff.ry >= c.horizon
-    {
+    if cx + rx < 0 || cx - rx >= c.w || cy + ry < 0 || cy - ry >= c.horizon {
         return;
     }
 
-    let inv_rx2 = 1.0 / (puff.rx * puff.rx) as f32;
-    let inv_ry2 = 1.0 / (puff.ry * puff.ry) as f32;
+    let inv_rx2 = 1.0 / (rx * rx) as f32;
+    let inv_ry2 = 1.0 / (ry * ry) as f32;
 
-    let mut dy_min = -puff.ry;
-    let mut dy_max = puff.ry;
-    if puff.cy + dy_min < 0 {
-        dy_min = -puff.cy;
+    let mut dy_min = -ry;
+    let mut dy_max = ry;
+    if cy + dy_min < 0 {
+        dy_min = -cy;
     }
-    if puff.cy + dy_max >= c.horizon - 2 {
-        dy_max = c.horizon - 3 - puff.cy;
+    if cy + dy_max >= c.horizon - 2 {
+        dy_max = c.horizon - 3 - cy;
     }
 
-    let mut dx_min = -puff.rx;
-    let mut dx_max = puff.rx;
-    if puff.cx + dx_min < 0 {
-        dx_min = -puff.cx;
+    let mut dx_min = -rx;
+    let mut dx_max = rx;
+    if cx + dx_min < 0 {
+        dx_min = -cx;
     }
-    if puff.cx + dx_max >= c.w {
-        dx_max = c.w - 1 - puff.cx;
+    if cx + dx_max >= c.w {
+        dx_max = c.w - 1 - cx;
     }
 
     for dy in dy_min..=dy_max {
-        let y = puff.cy + dy;
-        let ny = (dy + puff.ry) as f32 / (puff.ry * 2 + 1) as f32;
+        let y = cy + dy;
+        let ny = (dy + ry) as f32 / (ry * 2 + 1) as f32;
         let ny2 = ny * ny;
         let dy2 = (dy * dy) as f32 * inv_ry2;
 
         // Vertical gradient: shadowed upper body -> horizon-lit underside.
-        let cr = lerp_f(pal.top.r as f32, pal.bottom.r as f32, ny2) as i32;
-        let cg = lerp_f(pal.top.g as f32, pal.bottom.g as f32, ny2) as i32;
-        let cb = lerp_f(pal.top.b as f32, pal.bottom.b as f32, ny2) as i32;
+        let cr = lerp_f(top_r as f32, bot_r as f32, ny2) as i32;
+        let cg = lerp_f(top_g as f32, bot_g as f32, ny2) as i32;
+        let cb = lerp_f(top_b as f32, bot_b as f32, ny2) as i32;
 
         for dx in dx_min..=dx_max {
             let d2 = (dx * dx) as f32 * inv_rx2 + dy2;
@@ -482,7 +474,7 @@ fn draw_cloud_puff(
             }
 
             let a = alpha * clamp_f((1.0 - d2) * 1.65, 0.0, 1.0);
-            fb.blend_alpha(puff.cx + dx, y, cr, cg, cb, a);
+            fb.blend_alpha(cx + dx, y, cr, cg, cb, a);
         }
     }
 }
@@ -493,18 +485,13 @@ pub fn draw_clouds(c: &FrameCtx, fb: &mut Framebuffer) {
         return;
     }
 
-    let pal = CloudPalette {
-        top: Rgb::new(
-            c.scene_mix(14.0, 58.0, 22.0) as i32,
-            c.scene_mix(34.0, 34.0, 46.0) as i32,
-            c.scene_mix(68.0, 74.0, 76.0) as i32,
-        ),
-        bottom: Rgb::new(
-            c.scene_mix(36.0, 215.0, 70.0) as i32,
-            c.scene_mix(112.0, 118.0, 148.0) as i32,
-            c.scene_mix(156.0, 110.0, 182.0) as i32,
-        ),
-    };
+    let top_r = c.scene_mix(14.0, 58.0, 22.0) as i32;
+    let top_g = c.scene_mix(34.0, 34.0, 46.0) as i32;
+    let top_b = c.scene_mix(68.0, 74.0, 76.0) as i32;
+
+    let bot_r = c.scene_mix(36.0, 215.0, 70.0) as i32;
+    let bot_g = c.scene_mix(112.0, 118.0, 148.0) as i32;
+    let bot_b = c.scene_mix(156.0, 110.0, 182.0) as i32;
 
     // Keep clouds airy in Alpine pass so Aurora curtains stay prominent.
     let density = c.world_vis * c.scene_mix(0.44, 0.56, 0.26);
@@ -542,37 +529,46 @@ pub fn draw_clouds(c: &FrameCtx, fb: &mut Framebuffer) {
         draw_cloud_puff(
             c,
             fb,
-            CloudPuff {
-                cx: cx - rx / 2,
-                cy: base_y + 1,
-                rx: (rx * 3) / 4,
-                ry: (ry * 4) / 5,
-            },
-            pal,
+            cx - rx / 2,
+            base_y + 1,
+            (rx * 3) / 4,
+            (ry * 4) / 5,
+            top_r,
+            top_g,
+            top_b,
+            bot_r,
+            bot_g,
+            bot_b,
             a * 0.85,
         );
         draw_cloud_puff(
             c,
             fb,
-            CloudPuff {
-                cx: cx + rx / 2,
-                cy: base_y + 1,
-                rx: (rx * 2) / 3,
-                ry: (ry * 4) / 5,
-            },
-            pal,
+            cx + rx / 2,
+            base_y + 1,
+            (rx * 2) / 3,
+            (ry * 4) / 5,
+            top_r,
+            top_g,
+            top_b,
+            bot_r,
+            bot_g,
+            bot_b,
             a * 0.85,
         );
         draw_cloud_puff(
             c,
             fb,
-            CloudPuff {
-                cx,
-                cy: base_y - 1,
-                rx,
-                ry,
-            },
-            pal,
+            cx,
+            base_y - 1,
+            rx,
+            ry,
+            top_r,
+            top_g,
+            top_b,
+            bot_r,
+            bot_g,
+            bot_b,
             a,
         );
     }

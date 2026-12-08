@@ -75,146 +75,88 @@ impl FacadeStyle {
     }
 }
 
-/// Scene-specific architectural material palette.
+/// Compact 16-byte architectural material palette in `.rodata`.
 struct ArchPalette {
-    fr: f32,
-    fg: f32,
-    fb_c: f32,
-    sr: f32,
-    sg: f32,
-    sb_c: f32,
-    rr: f32,
-    rg: f32,
-    rb: f32,
-    wr: f32,
-    wg: f32,
-    wb: f32,
-    ar: f32,
-    ag: f32,
-    ab: f32,
+    fr: u8,
+    fg: u8,
+    fb_c: u8,
+    sr: u8,
+    sg: u8,
+    sb_c: u8,
+    rr: u8,
+    rg: u8,
+    rb: u8,
+    wr: u8,
+    wg: u8,
+    wb: u8,
+    ar: u8,
+    ag: u8,
+    ab: u8,
     snow_cap: bool,
 }
 
 const PAL_VALLEY: ArchPalette = ArchPalette {
-    fr: 11.0,
-    fg: 22.0,
-    fb_c: 44.0,
-    sr: 19.0,
-    sg: 38.0,
-    sb_c: 68.0,
-    rr: 58.0,
-    rg: 152.0,
-    rb: 198.0,
-    wr: 72.0,
-    wg: 218.0,
-    wb: 248.0,
-    ar: 235.0,
-    ag: 182.0,
-    ab: 112.0,
+    fr: 11,
+    fg: 22,
+    fb_c: 44,
+    sr: 19,
+    sg: 38,
+    sb_c: 68,
+    rr: 58,
+    rg: 152,
+    rb: 198,
+    wr: 72,
+    wg: 218,
+    wb: 248,
+    ar: 235,
+    ag: 182,
+    ab: 112,
     snow_cap: false,
 };
 
 const PAL_COAST: ArchPalette = ArchPalette {
-    fr: 24.0,
-    fg: 16.0,
-    fb_c: 38.0,
-    sr: 42.0,
-    sg: 24.0,
-    sb_c: 50.0,
-    rr: 155.0,
-    rg: 76.0,
-    rb: 94.0,
-    wr: 248.0,
-    wg: 162.0,
-    wb: 96.0,
-    ar: 245.0,
-    ag: 108.0,
-    ab: 148.0,
+    fr: 24,
+    fg: 16,
+    fb_c: 38,
+    sr: 42,
+    sg: 24,
+    sb_c: 50,
+    rr: 155,
+    rg: 76,
+    rb: 94,
+    wr: 248,
+    wg: 162,
+    wb: 96,
+    ar: 245,
+    ag: 108,
+    ab: 148,
     snow_cap: false,
 };
 
 const PAL_ALPINE: ArchPalette = ArchPalette {
-    fr: 16.0,
-    fg: 32.0,
-    fb_c: 54.0,
-    sr: 28.0,
-    sg: 52.0,
-    sb_c: 78.0,
-    rr: 96.0,
-    rg: 174.0,
-    rb: 208.0,
-    wr: 108.0,
-    wg: 238.0,
-    wb: 222.0,
-    ar: 175.0,
-    ag: 228.0,
-    ab: 255.0,
+    fr: 16,
+    fg: 32,
+    fb_c: 54,
+    sr: 28,
+    sg: 52,
+    sb_c: 78,
+    rr: 96,
+    rg: 174,
+    rb: 208,
+    wr: 108,
+    wg: 238,
+    wb: 222,
+    ar: 175,
+    ag: 228,
+    ab: 255,
     snow_cap: true,
 };
 
-#[derive(Copy, Clone)]
 struct TierSlot {
     sx: i32,
     hw: i32,
     bh: i32,
     archetype: Archetype,
-    fog: f32,
-    seed: u32,
-}
-
-#[derive(Copy, Clone)]
-struct RowContext {
-    row_id: i32,
-    sy: i32,
-    road_cx: f32,
-    px_per_u: f32,
-    fog: f32,
-    biome: BiomeKind,
-    br_h: i32,
-}
-
-#[derive(Copy, Clone)]
-struct SideContext {
-    side: i32,
-    zone: DistrictZone,
-}
-
-struct PrismSpec {
-    cx: i32,
-    base_y: i32,
-    bot_hw: i32,
-    top_hw: i32,
-    height: i32,
-    side: i32,
-    fog: f32,
-    seed: u32,
-    facade: FacadeStyle,
-    num_floors: i32,
-    roof_slant: i32,
-}
-
-struct DomeSpec {
-    cx: i32,
-    base_y: i32,
-    rx: i32,
-    ry: i32,
-    side: i32,
-    fog: f32,
-}
-
-struct BridgeSpec {
-    x_a: i32,
-    x_b: i32,
-    y_mid: i32,
-    height: i32,
-    fog: f32,
-}
-
-struct CrownSpec {
-    cx: i32,
-    top_y: i32,
-    hw: i32,
-    spire_h: i32,
     fog: f32,
     seed: u32,
 }
@@ -243,16 +185,33 @@ fn draw_contact_ao(fb: &mut Framebuffer, cx: i32, base_y: i32, half_w: i32, fog:
 }
 
 /// Taperable 2-face 3D prism with 4 building-local facade styles (zero shimmer).
-fn draw_prism(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &PrismSpec) {
-    if s.height < 2 {
+/// Scalar parameters avoid linear-memory stack spills across the 10 call sites on `wasm32`.
+#[allow(clippy::too_many_arguments)]
+fn draw_prism(
+    c: &FrameCtx,
+    fb: &mut Framebuffer,
+    p: &ArchPalette,
+    cx: i32,
+    base_y: i32,
+    bot_hw: i32,
+    top_hw: i32,
+    height: i32,
+    side: i32,
+    fog: f32,
+    seed: u32,
+    facade: FacadeStyle,
+    num_floors: i32,
+    roof_slant: i32,
+) {
+    if height < 2 {
         return;
     }
-    let bot_hw = s.bot_hw.max(1);
-    let top_hw = s.top_hw.max(1);
+    let bot_hw = bot_hw.max(1);
+    let top_hw = top_hw.max(1);
 
     let max_hw = bot_hw.max(top_hw);
-    let y0 = s.base_y - s.height;
-    if s.cx + max_hw < 0 || s.cx - max_hw >= fb.width() || s.base_y < 0 || y0 >= fb.height() {
+    let y0 = base_y - height;
+    if cx + max_hw < 0 || cx - max_hw >= fb.width() || base_y < 0 || y0 >= fb.height() {
         return;
     }
 
@@ -260,51 +219,51 @@ fn draw_prism(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &PrismSpec
     let fog_g = c.fog_g as f32;
     let fog_b = c.fog_b as f32;
 
-    let f_r = lerp_f(fog_r, p.fr, s.fog) as i32;
-    let f_g = lerp_f(fog_g, p.fg, s.fog) as i32;
-    let f_b = lerp_f(fog_b, p.fb_c, s.fog) as i32;
+    let f_r = lerp_f(fog_r, f32::from(p.fr), fog) as i32;
+    let f_g = lerp_f(fog_g, f32::from(p.fg), fog) as i32;
+    let f_b = lerp_f(fog_b, f32::from(p.fb_c), fog) as i32;
 
-    let s_r = lerp_f(fog_r, p.sr, s.fog) as i32;
-    let s_g = lerp_f(fog_g, p.sg, s.fog) as i32;
-    let s_b = lerp_f(fog_b, p.sb_c, s.fog) as i32;
+    let s_r = lerp_f(fog_r, f32::from(p.sr), fog) as i32;
+    let s_g = lerp_f(fog_g, f32::from(p.sg), fog) as i32;
+    let s_b = lerp_f(fog_b, f32::from(p.sb_c), fog) as i32;
 
-    let r_r = lerp_f(fog_r, p.rr, s.fog) as i32;
-    let r_g = lerp_f(fog_g, p.rg, s.fog) as i32;
-    let r_b = lerp_f(fog_b, p.rb, s.fog) as i32;
+    let r_r = lerp_f(fog_r, f32::from(p.rr), fog) as i32;
+    let r_g = lerp_f(fog_g, f32::from(p.rg), fog) as i32;
+    let r_b = lerp_f(fog_b, f32::from(p.rb), fog) as i32;
 
-    let use_alt = ((s.seed >> 9) & 3) == 0;
-    let w_r = lerp_f(fog_r, if use_alt { p.ar } else { p.wr }, s.fog) as i32;
-    let w_g = lerp_f(fog_g, if use_alt { p.ag } else { p.wg }, s.fog) as i32;
-    let w_b = lerp_f(fog_b, if use_alt { p.ab } else { p.wb }, s.fog) as i32;
+    let use_alt = ((seed >> 9) & 3) == 0;
+    let w_r = lerp_f(fog_r, f32::from(if use_alt { p.ar } else { p.wr }), fog) as i32;
+    let w_g = lerp_f(fog_g, f32::from(if use_alt { p.ag } else { p.wg }), fog) as i32;
+    let w_b = lerp_f(fog_b, f32::from(if use_alt { p.ab } else { p.wb }), fog) as i32;
 
-    let sn_r = lerp_f(fog_r, 188.0, s.fog) as i32;
-    let sn_g = lerp_f(fog_g, 224.0, s.fog) as i32;
-    let sn_b = lerp_f(fog_b, 244.0, s.fog) as i32;
+    let sn_r = lerp_f(fog_r, 188.0, fog) as i32;
+    let sn_g = lerp_f(fog_g, 224.0, fog) as i32;
+    let sn_b = lerp_f(fog_b, 244.0, fog) as i32;
 
-    let slant_h = if s.roof_slant != 0 && s.height >= 8 && top_hw >= 3 {
-        (s.height / 5).min(6)
+    let slant_h = if roof_slant != 0 && height >= 8 && top_hw >= 3 {
+        (height / 5).min(6)
     } else {
         0
     };
 
     // Calm vertical accent band on the road-facing side of select tall buildings.
-    let has_side_band = s.height >= 18 && max_hw >= 5 && ((s.seed >> 13) & 3) == 0;
-    let sb_y0 = slant_h + s.height / 6;
-    let sb_y1 = (s.height * 5) / 6;
+    let has_side_band = height >= 18 && max_hw >= 5 && ((seed >> 13) & 3) == 0;
+    let sb_y0 = slant_h + height / 6;
+    let sb_y1 = (height * 5) / 6;
 
     let y_start = y0.max(0);
-    let y_end = s.base_y.min(fb.height() - 1);
+    let y_end = base_y.min(fb.height() - 1);
 
     for y in y_start..=y_end {
         let dy = y - y0;
-        let hw = (top_hw + ((bot_hw - top_hw) * dy) / s.height).max(1);
+        let hw = (top_hw + ((bot_hw - top_hw) * dy) / height).max(1);
 
-        let mut x0 = s.cx - hw;
-        let mut x1 = s.cx + hw;
+        let mut x0 = cx - hw;
+        let mut x1 = cx + hw;
 
         if slant_h > 0 && dy < slant_h {
             let trim = ((slant_h - dy) * hw) / (slant_h + 1);
-            if s.roof_slant > 0 {
+            if roof_slant > 0 {
                 x0 += trim;
             } else {
                 x1 -= trim;
@@ -328,9 +287,9 @@ fn draw_prism(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &PrismSpec
         if side_w < 1 && cur_w >= 4 {
             side_w = 1;
         }
-        let split_x = if s.side < 0 { x1 - side_w } else { x0 + side_w };
+        let split_x = if side < 0 { x1 - side_w } else { x0 + side_w };
 
-        if s.side < 0 {
+        if side < 0 {
             fb.draw_hline(x0, split_x, y, f_r, f_g, f_b);
             if split_x < x1 {
                 fb.draw_hline(split_x + 1, x1, y, s_r, s_g, s_b);
@@ -344,7 +303,7 @@ fn draw_prism(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &PrismSpec
 
         // Slanted roofline highlight or snow cap along the angled edge.
         if slant_h > 0 && dy < slant_h {
-            let ex = if s.roof_slant > 0 { x0 } else { x1 };
+            let ex = if roof_slant > 0 { x0 } else { x1 };
             if p.snow_cap {
                 fb.put_px(ex, y, sn_r, sn_g, sn_b);
             } else {
@@ -359,7 +318,7 @@ fn draw_prism(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &PrismSpec
 
         // Vertical luminous trim inset on the road-facing side face.
         if has_side_band && side_w >= 2 && dy >= sb_y0 && dy <= sb_y1 {
-            let bx = if s.side < 0 {
+            let bx = if side < 0 {
                 split_x + 1 + side_w / 2
             } else {
                 split_x - 1 - side_w / 2
@@ -368,13 +327,13 @@ fn draw_prism(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &PrismSpec
         }
 
         // Style 1: Vertical luminous fins running cleanly along the facade.
-        if s.facade == FacadeStyle::VerticalFins
+        if facade == FacadeStyle::VerticalFins
             && cur_w >= 5
             && dy >= slant_h + 2
-            && dy <= s.height - 2
+            && dy <= height - 2
         {
-            let fx0 = if s.side < 0 { x0 + 1 } else { split_x + 1 };
-            let fx1 = if s.side < 0 { split_x - 1 } else { x1 - 1 };
+            let fx0 = if side < 0 { x0 + 1 } else { split_x + 1 };
+            let fx1 = if side < 0 { split_x - 1 } else { x1 - 1 };
             let fw = fx1 - fx0;
             if fw >= 2 {
                 fb.put_px(fx0 + fw / 2, y, w_r, w_g, w_b);
@@ -387,49 +346,49 @@ fn draw_prism(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &PrismSpec
     }
 
     // Styles 0, 2, 3: Building-local horizontal floor details (locked to facade).
-    if s.facade != FacadeStyle::VerticalFins && s.num_floors > 1 && s.height >= 8 && max_hw >= 2 {
-        let end_f = if s.facade == FacadeStyle::UpperGallery {
+    if facade != FacadeStyle::VerticalFins && num_floors > 1 && height >= 8 && max_hw >= 2 {
+        let end_f = if facade == FacadeStyle::UpperGallery {
             2
         } else {
-            s.num_floors
+            num_floors
         };
 
         for f in 1..end_f {
-            let fh = hash_u32(s.seed ^ (f * 31) as u32);
-            if s.facade != FacadeStyle::UpperGallery && (fh & 3) == 0 {
+            let fh = hash_u32(seed ^ (f * 31) as u32);
+            if facade != FacadeStyle::UpperGallery && (fh & 3) == 0 {
                 continue;
             }
 
-            let wy = y0 + (f * s.height) / s.num_floors;
-            if wy <= y0 + slant_h + 1 || wy >= s.base_y - 1 {
+            let wy = y0 + (f * height) / num_floors;
+            if wy <= y0 + slant_h + 1 || wy >= base_y - 1 {
                 continue;
             }
 
             let dy = wy - y0;
-            let hw = top_hw + ((bot_hw - top_hw) * dy) / s.height;
+            let hw = top_hw + ((bot_hw - top_hw) * dy) / height;
             if hw < 2 {
                 continue;
             }
 
-            let x0 = s.cx - hw;
-            let x1 = s.cx + hw;
+            let x0 = cx - hw;
+            let x1 = cx + hw;
             let mut side_w = ((x1 - x0) * 2) / 9;
             if side_w < 1 && (x1 - x0) >= 4 {
                 side_w = 1;
             }
-            let split_x = if s.side < 0 { x1 - side_w } else { x0 + side_w };
+            let split_x = if side < 0 { x1 - side_w } else { x0 + side_w };
 
-            let fx0 = if s.side < 0 { x0 + 2 } else { split_x + 2 };
-            let fx1 = if s.side < 0 { split_x - 2 } else { x1 - 2 };
+            let fx0 = if side < 0 { x0 + 2 } else { split_x + 2 };
+            let fx1 = if side < 0 { split_x - 2 } else { x1 - 2 };
             let fw = fx1 - fx0 + 1;
             if fw < 2 {
                 continue;
             }
 
-            if s.facade == FacadeStyle::Ribbon || s.facade == FacadeStyle::UpperGallery {
+            if facade == FacadeStyle::Ribbon || facade == FacadeStyle::UpperGallery {
                 // Continuous architectural ribbon window or brutalist upper gallery.
                 fb.draw_hline(fx0, fx1, wy, w_r, w_g, w_b);
-                if fw >= 7 && s.facade == FacadeStyle::Ribbon {
+                if fw >= 7 && facade == FacadeStyle::Ribbon {
                     fb.put_px(fx0 + fw / 2, wy, f_r, f_g, f_b);
                 }
             } else {
@@ -455,38 +414,55 @@ fn draw_prism(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &PrismSpec
 }
 
 /// Geodesic / observatory dome with directional shading and latitude accents.
-fn draw_dome(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &DomeSpec) {
-    if s.rx < 2 || s.ry < 2 {
+/// Scalar parameters avoid linear-memory stack spills on `wasm32`.
+#[allow(clippy::too_many_arguments)]
+fn draw_dome(
+    c: &FrameCtx,
+    fb: &mut Framebuffer,
+    p: &ArchPalette,
+    cx: i32,
+    base_y: i32,
+    rx: i32,
+    ry: i32,
+    side: i32,
+    fog: f32,
+) {
+    if rx < 2 || ry < 2 {
         return;
     }
-    if s.cx + s.rx < 0
-        || s.cx - s.rx >= fb.width()
-        || s.base_y < 0
-        || s.base_y - s.ry >= fb.height()
-    {
+    if cx + rx < 0 || cx - rx >= fb.width() || base_y < 0 || base_y - ry >= fb.height() {
         return;
     }
 
-    let inv_rx2 = 1.0 / (s.rx * s.rx) as f32;
-    let inv_ry2 = 1.0 / (s.ry * s.ry) as f32;
+    let inv_rx2 = 1.0 / (rx * rx) as f32;
+    let inv_ry2 = 1.0 / (ry * ry) as f32;
 
-    let dy_min = if s.base_y >= fb.height() {
-        s.base_y - (fb.height() - 1)
+    let dy_min = if base_y >= fb.height() {
+        base_y - (fb.height() - 1)
     } else {
         0
     };
-    let dy_max = s.ry.min(s.base_y);
+    let dy_max = ry.min(base_y);
 
-    let dx_min = (-s.rx).max(-s.cx);
-    let dx_max = s.rx.min(fb.width() - 1 - s.cx);
+    let dx_min = (-rx).max(-cx);
+    let dx_max = rx.min(fb.width() - 1 - cx);
 
     let fog_r = c.fog_r as f32;
     let fog_g = c.fog_g as f32;
     let fog_b = c.fog_b as f32;
+    let p_fr = f32::from(p.fr);
+    let p_fg = f32::from(p.fg);
+    let p_fb = f32::from(p.fb_c);
+    let p_rr = f32::from(p.rr);
+    let p_rg = f32::from(p.rg);
+    let p_rb = f32::from(p.rb);
+    let p_wr = f32::from(p.wr);
+    let p_wg = f32::from(p.wg);
+    let p_wb = f32::from(p.wb);
 
     for dy in dy_min..=dy_max {
-        let y = s.base_y - dy;
-        let ny = dy as f32 / s.ry as f32;
+        let y = base_y - dy;
+        let ny = dy as f32 / ry as f32;
         let dy2 = (dy * dy) as f32 * inv_ry2;
 
         for dx in dx_min..=dx_max {
@@ -495,23 +471,23 @@ fn draw_dome(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &DomeSpec) 
                 continue;
             }
 
-            let nx = dx as f32 / s.rx as f32;
-            let lit = if s.side < 0 {
+            let nx = dx as f32 / rx as f32;
+            let lit = if side < 0 {
                 nx * 0.45 + 0.50
             } else {
                 -nx * 0.45 + 0.50
             };
             let lit = clamp_f(lit + ny * 0.35, 0.0, 1.0);
 
-            let mut br = lerp_f(p.fr, p.rr, lit * 0.72);
-            let mut bg = lerp_f(p.fg, p.rg, lit * 0.72);
-            let mut bb = lerp_f(p.fb_c, p.rb, lit * 0.72);
+            let mut br = lerp_f(p_fr, p_rr, lit * 0.72);
+            let mut bg = lerp_f(p_fg, p_rg, lit * 0.72);
+            let mut bb = lerp_f(p_fb, p_rb, lit * 0.72);
 
             // Subtle luminous latitude ring near dome base.
-            if dy == 1 || (s.ry >= 7 && dy == s.ry / 2 && (dx & 1) == 0) {
-                br = lerp_f(br, p.wr, 0.55);
-                bg = lerp_f(bg, p.wg, 0.55);
-                bb = lerp_f(bb, p.wb, 0.55);
+            if dy == 1 || (ry >= 7 && dy == ry / 2 && (dx & 1) == 0) {
+                br = lerp_f(br, p_wr, 0.55);
+                bg = lerp_f(bg, p_wg, 0.55);
+                bb = lerp_f(bb, p_wb, 0.55);
             } else if p.snow_cap && ny > 0.72 {
                 br = lerp_f(br, 188.0, 0.65);
                 bg = lerp_f(bg, 224.0, 0.65);
@@ -519,32 +495,42 @@ fn draw_dome(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &DomeSpec) 
             }
 
             fb.put_px(
-                s.cx + dx,
+                cx + dx,
                 y,
-                lerp_f(fog_r, br, s.fog) as i32,
-                lerp_f(fog_g, bg, s.fog) as i32,
-                lerp_f(fog_b, bb, s.fog) as i32,
+                lerp_f(fog_r, br, fog) as i32,
+                lerp_f(fog_g, bg, fog) as i32,
+                lerp_f(fog_b, bb, fog) as i32,
             );
         }
     }
 }
 
 /// Enclosed elevated skybridge connecting two same-row buildings.
-fn draw_skybridge(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &BridgeSpec) {
-    let (mut x_a, mut x_b) = (s.x_a, s.x_b);
+/// Scalar parameters avoid linear-memory stack spills on `wasm32`.
+#[allow(clippy::too_many_arguments)]
+fn draw_skybridge(
+    c: &FrameCtx,
+    fb: &mut Framebuffer,
+    p: &ArchPalette,
+    mut x_a: i32,
+    mut x_b: i32,
+    y_mid: i32,
+    height: i32,
+    fog: f32,
+) {
     if x_a > x_b {
         core::mem::swap(&mut x_a, &mut x_b);
     }
     let span = x_b - x_a;
-    if span < 4 || s.height < 2 {
+    if span < 4 || height < 2 {
         return;
     }
     if x_b < 0 || x_a >= fb.width() {
         return;
     }
 
-    let y_top = s.y_mid - s.height / 2;
-    let y_bot = y_top + s.height - 1;
+    let y_top = y_mid - height / 2;
+    let y_bot = y_top + height - 1;
     if y_bot < 0 || y_top >= fb.height() {
         return;
     }
@@ -553,17 +539,17 @@ fn draw_skybridge(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &Bridg
     let fog_g = c.fog_g as f32;
     let fog_b = c.fog_b as f32;
 
-    let top_r = lerp_f(fog_r, if p.snow_cap { 185.0 } else { p.rr }, s.fog) as i32;
-    let top_g = lerp_f(fog_g, if p.snow_cap { 222.0 } else { p.rg }, s.fog) as i32;
-    let top_b = lerp_f(fog_b, if p.snow_cap { 242.0 } else { p.rb }, s.fog) as i32;
+    let top_r = lerp_f(fog_r, if p.snow_cap { 185.0 } else { f32::from(p.rr) }, fog) as i32;
+    let top_g = lerp_f(fog_g, if p.snow_cap { 222.0 } else { f32::from(p.rg) }, fog) as i32;
+    let top_b = lerp_f(fog_b, if p.snow_cap { 242.0 } else { f32::from(p.rb) }, fog) as i32;
 
-    let hull_r = lerp_f(fog_r, p.fr * 0.85, s.fog) as i32;
-    let hull_g = lerp_f(fog_g, p.fg * 0.85, s.fog) as i32;
-    let hull_b = lerp_f(fog_b, p.fb_c * 0.85, s.fog) as i32;
+    let hull_r = lerp_f(fog_r, f32::from(p.fr) * 0.85, fog) as i32;
+    let hull_g = lerp_f(fog_g, f32::from(p.fg) * 0.85, fog) as i32;
+    let hull_b = lerp_f(fog_b, f32::from(p.fb_c) * 0.85, fog) as i32;
 
-    let gls_r = lerp_f(fog_r, lerp_f(p.sr, p.wr, 0.78), s.fog) as i32;
-    let gls_g = lerp_f(fog_g, lerp_f(p.sg, p.wg, 0.78), s.fog) as i32;
-    let gls_b = lerp_f(fog_b, lerp_f(p.sb_c, p.wb, 0.78), s.fog) as i32;
+    let gls_r = lerp_f(fog_r, lerp_f(f32::from(p.sr), f32::from(p.wr), 0.78), fog) as i32;
+    let gls_g = lerp_f(fog_g, lerp_f(f32::from(p.sg), f32::from(p.wg), 0.78), fog) as i32;
+    let gls_b = lerp_f(fog_b, lerp_f(f32::from(p.sb_c), f32::from(p.wb), 0.78), fog) as i32;
 
     fb.draw_hline(x_a, x_b, y_top, top_r, top_g, top_b);
     if y_bot > y_top {
@@ -590,7 +576,7 @@ fn draw_skybridge(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &Bridg
     if y_bot + 1 < fb.height() {
         let sx0 = x_a.max(0);
         let sx1 = x_b.min(fb.width() - 1);
-        let sa = 0.22 * s.fog;
+        let sa = 0.22 * fog;
         for x in sx0..=sx1 {
             fb.blend_alpha(x, y_bot + 1, 0, 4, 12, sa);
         }
@@ -598,70 +584,84 @@ fn draw_skybridge(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &Bridg
 }
 
 /// Rooftop tech crowns: spires, twin masts, or elevated helipad deck.
-fn draw_crown(c: &FrameCtx, fb: &mut Framebuffer, p: &ArchPalette, s: &CrownSpec) {
-    if s.spire_h < 2 {
+/// Scalar parameters avoid linear-memory stack spills on `wasm32`.
+#[allow(clippy::too_many_arguments)]
+fn draw_crown(
+    c: &FrameCtx,
+    fb: &mut Framebuffer,
+    p: &ArchPalette,
+    cx: i32,
+    top_y: i32,
+    hw: i32,
+    spire_h: i32,
+    fog: f32,
+    seed: u32,
+) {
+    if spire_h < 2 {
         return;
     }
-    let mr = lerp_f(c.fog_r as f32, p.rr * 0.85, s.fog) as i32;
-    let mg = lerp_f(c.fog_g as f32, p.rg * 0.85, s.fog) as i32;
-    let mb = lerp_f(c.fog_b as f32, p.rb * 0.85, s.fog) as i32;
+    let mr = lerp_f(c.fog_r as f32, f32::from(p.rr) * 0.85, fog) as i32;
+    let mg = lerp_f(c.fog_g as f32, f32::from(p.rg) * 0.85, fog) as i32;
+    let mb = lerp_f(c.fog_b as f32, f32::from(p.rb) * 0.85, fog) as i32;
 
-    let kind = (s.seed >> 11) & 3;
-    if kind == 0 && s.hw >= 3 {
+    let kind = (seed >> 11) & 3;
+    if kind == 0 && hw >= 3 {
         // Twin asymmetric relay masts.
-        let span = s.hw / 2;
+        let span = hw / 2;
         for k in 0..2 {
-            let sx = s.cx + if k == 0 { -span } else { span };
+            let sx = cx + if k == 0 { -span } else { span };
             let sh = if k == 1 {
-                ((s.spire_h * 3) / 4).max(2)
+                ((spire_h * 3) / 4).max(2)
             } else {
-                s.spire_h.max(2)
+                spire_h.max(2)
             };
             for my in 1..=sh {
-                fb.put_px(sx, s.top_y - my, mr, mg, mb);
+                fb.put_px(sx, top_y - my, mr, mg, mb);
             }
             fb.blend_add(
                 sx,
-                s.top_y - sh - 1,
-                (p.ar * 0.55 * s.fog) as i32,
-                (p.ag * 0.55 * s.fog) as i32,
-                (p.ab * 0.55 * s.fog) as i32,
+                top_y - sh - 1,
+                (f32::from(p.ar) * 0.55 * fog) as i32,
+                (f32::from(p.ag) * 0.55 * fog) as i32,
+                (f32::from(p.ab) * 0.55 * fog) as i32,
             );
         }
-    } else if kind == 1 && s.hw >= 3 {
+    } else if kind == 1 && hw >= 3 {
         // Elevated helipad / beacon deck with twin corner lights.
-        let dw = if s.hw > 6 { 5 } else { s.hw - 1 };
-        fb.draw_hline(s.cx - dw, s.cx + dw, s.top_y - 1, mr, mg, mb);
-        let lr = (p.wr * 0.50 * s.fog) as i32;
-        let lg = (p.wg * 0.50 * s.fog) as i32;
-        let lb = (p.wb * 0.50 * s.fog) as i32;
-        fb.blend_add(s.cx - dw, s.top_y - 2, lr, lg, lb);
-        fb.blend_add(s.cx + dw, s.top_y - 2, lr, lg, lb);
+        let dw = if hw > 6 { 5 } else { hw - 1 };
+        fb.draw_hline(cx - dw, cx + dw, top_y - 1, mr, mg, mb);
+        let lr = (f32::from(p.wr) * 0.50 * fog) as i32;
+        let lg = (f32::from(p.wg) * 0.50 * fog) as i32;
+        let lb = (f32::from(p.wb) * 0.50 * fog) as i32;
+        fb.blend_add(cx - dw, top_y - 2, lr, lg, lb);
+        fb.blend_add(cx + dw, top_y - 2, lr, lg, lb);
     } else {
         // Single slender comms spire with cross-bar and steady summit beacon.
-        for my in 1..=s.spire_h {
-            fb.put_px(s.cx, s.top_y - my, mr, mg, mb);
+        for my in 1..=spire_h {
+            fb.put_px(cx, top_y - my, mr, mg, mb);
         }
-        if s.spire_h >= 5 {
-            let cy = s.top_y - (s.spire_h * 2) / 3;
-            fb.draw_hline(s.cx - 1, s.cx + 1, cy, mr, mg, mb);
+        if spire_h >= 5 {
+            let cy = top_y - (spire_h * 2) / 3;
+            fb.draw_hline(cx - 1, cx + 1, cy, mr, mg, mb);
         }
         fb.blend_add(
-            s.cx,
-            s.top_y - s.spire_h - 1,
-            (p.ar * 0.55 * s.fog) as i32,
-            (p.ag * 0.55 * s.fog) as i32,
-            (p.ab * 0.55 * s.fog) as i32,
+            cx,
+            top_y - spire_h - 1,
+            (f32::from(p.ar) * 0.55 * fog) as i32,
+            (f32::from(p.ag) * 0.55 * fog) as i32,
+            (f32::from(p.ab) * 0.55 * fog) as i32,
         );
     }
 }
 
 /// Assemble a multi-part building from precomputed slot geometry.
+#[allow(clippy::too_many_arguments)]
 fn draw_kitbash_building(
     c: &FrameCtx,
     fb: &mut Framebuffer,
     pal: &ArchPalette,
-    row: &RowContext,
+    sy: i32,
+    biome: BiomeKind,
     sl: &TierSlot,
     side: i32,
     tier: i32,
@@ -673,7 +673,6 @@ fn draw_kitbash_building(
     let seed = sl.seed;
     let h0 = hash_u32(seed);
     let facade = FacadeStyle::from_bits(h0 >> 2);
-    let sy = row.sy;
 
     draw_contact_ao(fb, sx, sy, hw, fog);
 
@@ -686,22 +685,7 @@ fn draw_kitbash_building(
                 _ => 10,
             };
             draw_prism(
-                c,
-                fb,
-                pal,
-                &PrismSpec {
-                    cx: sx,
-                    base_y: sy,
-                    bot_hw: hw,
-                    top_hw: hw,
-                    height: bh,
-                    side,
-                    fog,
-                    seed,
-                    facade,
-                    num_floors: floors,
-                    roof_slant: slant,
-                },
+                c, fb, pal, sx, sy, hw, hw, bh, side, fog, seed, facade, floors, slant,
             );
             if bh >= 10 && hw >= 3 {
                 let ch = bh / 4;
@@ -710,43 +694,25 @@ fn draw_kitbash_building(
                     c,
                     fb,
                     pal,
-                    &PrismSpec {
-                        cx: sx,
-                        base_y: sy - bh,
-                        bot_hw: cw,
-                        top_hw: cw,
-                        height: ch,
-                        side,
-                        fog,
-                        seed: seed + 5,
-                        facade: FacadeStyle::UpperGallery,
-                        num_floors: 3,
-                        roof_slant: 0,
-                    },
+                    sx,
+                    sy - bh,
+                    cw,
+                    cw,
+                    ch,
+                    side,
+                    fog,
+                    seed + 5,
+                    FacadeStyle::UpperGallery,
+                    3,
+                    0,
                 );
                 if tier >= 1 && ((h0 >> 10) & 1) != 0 {
-                    draw_crown(
-                        c,
-                        fb,
-                        pal,
-                        &CrownSpec {
-                            cx: sx,
-                            top_y: sy - bh - ch,
-                            hw: cw,
-                            spire_h: ch / 2 + 2,
-                            fog,
-                            seed,
-                        },
-                    );
+                    draw_crown(c, fb, pal, sx, sy - bh - ch, cw, ch / 2 + 2, fog, seed);
                 }
             }
         }
         Archetype::TaperedArcology => {
-            let taper = if row.biome == BiomeKind::Alpine {
-                45
-            } else {
-                60
-            };
+            let taper = if biome == BiomeKind::Alpine { 45 } else { 60 };
             let top_hw = ((hw * taper) / 100).max(1);
             let floors = match tier {
                 0 => 4,
@@ -754,22 +720,7 @@ fn draw_kitbash_building(
                 _ => 9,
             };
             draw_prism(
-                c,
-                fb,
-                pal,
-                &PrismSpec {
-                    cx: sx,
-                    base_y: sy,
-                    bot_hw: hw,
-                    top_hw,
-                    height: bh,
-                    side,
-                    fog,
-                    seed,
-                    facade,
-                    num_floors: floors,
-                    roof_slant: 0,
-                },
+                c, fb, pal, sx, sy, hw, top_hw, bh, side, fog, seed, facade, floors, 0,
             );
             if bh >= 12 && top_hw >= 2 {
                 let ch = bh / 6;
@@ -777,33 +728,19 @@ fn draw_kitbash_building(
                     c,
                     fb,
                     pal,
-                    &PrismSpec {
-                        cx: sx,
-                        base_y: sy - bh,
-                        bot_hw: top_hw,
-                        top_hw,
-                        height: ch,
-                        side,
-                        fog,
-                        seed: seed + 6,
-                        facade: FacadeStyle::UpperGallery,
-                        num_floors: 2,
-                        roof_slant: 0,
-                    },
+                    sx,
+                    sy - bh,
+                    top_hw,
+                    top_hw,
+                    ch,
+                    side,
+                    fog,
+                    seed + 6,
+                    FacadeStyle::UpperGallery,
+                    2,
+                    0,
                 );
-                draw_crown(
-                    c,
-                    fb,
-                    pal,
-                    &CrownSpec {
-                        cx: sx,
-                        top_y: sy - bh - ch,
-                        hw: top_hw,
-                        spire_h: ch + 2,
-                        fog,
-                        seed: seed + 3,
-                    },
-                );
+                draw_crown(c, fb, pal, sx, sy - bh - ch, top_hw, ch + 2, fog, seed + 3);
             }
         }
         Archetype::CantileverTower => {
@@ -813,19 +750,17 @@ fn draw_kitbash_building(
                 c,
                 fb,
                 pal,
-                &PrismSpec {
-                    cx: sx,
-                    base_y: sy,
-                    bot_hw: shaft_w,
-                    top_hw: shaft_w,
-                    height: shaft_h,
-                    side,
-                    fog,
-                    seed,
-                    facade: FacadeStyle::VerticalFins,
-                    num_floors: 5,
-                    roof_slant: 0,
-                },
+                sx,
+                sy,
+                shaft_w,
+                shaft_w,
+                shaft_h,
+                side,
+                fog,
+                seed,
+                FacadeStyle::VerticalFins,
+                5,
+                0,
             );
             let head_h = bh - shaft_h;
             let head_top = ((hw * 9) / 10).max(shaft_w);
@@ -833,33 +768,29 @@ fn draw_kitbash_building(
                 c,
                 fb,
                 pal,
-                &PrismSpec {
-                    cx: sx,
-                    base_y: sy - shaft_h,
-                    bot_hw: shaft_w,
-                    top_hw: head_top,
-                    height: head_h,
-                    side,
-                    fog,
-                    seed: seed + 7,
-                    facade: FacadeStyle::Ribbon,
-                    num_floors: 4,
-                    roof_slant: side,
-                },
+                sx,
+                sy - shaft_h,
+                shaft_w,
+                head_top,
+                head_h,
+                side,
+                fog,
+                seed + 7,
+                FacadeStyle::Ribbon,
+                4,
+                side,
             );
             if tier >= 1 && head_h >= 6 {
                 draw_crown(
                     c,
                     fb,
                     pal,
-                    &CrownSpec {
-                        cx: sx,
-                        top_y: sy - bh,
-                        hw: head_top,
-                        spire_h: bh / 7 + 1,
-                        fog,
-                        seed: seed + 19,
-                    },
+                    sx,
+                    sy - bh,
+                    head_top,
+                    bh / 7 + 1,
+                    fog,
+                    seed + 19,
                 );
             }
         }
@@ -869,36 +800,22 @@ fn draw_kitbash_building(
                 c,
                 fb,
                 pal,
-                &PrismSpec {
-                    cx: sx,
-                    base_y: sy,
-                    bot_hw: hw,
-                    top_hw: (hw * 9) / 10,
-                    height: pod_h,
-                    side,
-                    fog,
-                    seed,
-                    facade: FacadeStyle::Ribbon,
-                    num_floors: 4,
-                    roof_slant: 0,
-                },
+                sx,
+                sy,
+                hw,
+                (hw * 9) / 10,
+                pod_h,
+                side,
+                fog,
+                seed,
+                FacadeStyle::Ribbon,
+                4,
+                0,
             );
             let rx = (hw * 7) / 10;
             let ry = (bh - pod_h).min(rx + 2);
             if rx >= 2 && ry >= 2 {
-                draw_dome(
-                    c,
-                    fb,
-                    pal,
-                    &DomeSpec {
-                        cx: sx,
-                        base_y: sy - pod_h,
-                        rx,
-                        ry,
-                        side,
-                        fog,
-                    },
-                );
+                draw_dome(c, fb, pal, sx, sy - pod_h, rx, ry, side, fog);
             }
         }
         Archetype::TwinShaftComplex => {
@@ -907,19 +824,17 @@ fn draw_kitbash_building(
                 c,
                 fb,
                 pal,
-                &PrismSpec {
-                    cx: sx,
-                    base_y: sy,
-                    bot_hw: hw,
-                    top_hw: hw,
-                    height: pod_h,
-                    side,
-                    fog,
-                    seed,
-                    facade: FacadeStyle::Ribbon,
-                    num_floors: 3,
-                    roof_slant: 0,
-                },
+                sx,
+                sy,
+                hw,
+                hw,
+                pod_h,
+                side,
+                fog,
+                seed,
+                FacadeStyle::Ribbon,
+                3,
+                0,
             );
             if hw >= 3 {
                 let tw = ((hw * 3) / 8).max(1);
@@ -930,67 +845,50 @@ fn draw_kitbash_building(
                     c,
                     fb,
                     pal,
-                    &PrismSpec {
-                        cx: sx - off,
-                        base_y: sy - pod_h,
-                        bot_hw: tw,
-                        top_hw: tw,
-                        height: h_a,
-                        side,
-                        fog,
-                        seed: seed + 11,
-                        facade,
-                        num_floors: 6,
-                        roof_slant: 0,
-                    },
+                    sx - off,
+                    sy - pod_h,
+                    tw,
+                    tw,
+                    h_a,
+                    side,
+                    fog,
+                    seed + 11,
+                    facade,
+                    6,
+                    0,
                 );
                 draw_prism(
                     c,
                     fb,
                     pal,
-                    &PrismSpec {
-                        cx: sx + off,
-                        base_y: sy - pod_h,
-                        bot_hw: tw,
-                        top_hw: tw,
-                        height: h_b,
-                        side,
-                        fog,
-                        seed: seed + 13,
-                        facade,
-                        num_floors: 5,
-                        roof_slant: 0,
-                    },
+                    sx + off,
+                    sy - pod_h,
+                    tw,
+                    tw,
+                    h_b,
+                    side,
+                    fog,
+                    seed + 13,
+                    facade,
+                    5,
+                    0,
                 );
                 if h_b >= 8 && off >= 3 {
                     let br_h = clamp_i(h_b / 8, 2, 4);
                     let br_y = sy - pod_h - (h_b * 3) / 5;
-                    draw_skybridge(
-                        c,
-                        fb,
-                        pal,
-                        &BridgeSpec {
-                            x_a: sx - off + tw,
-                            x_b: sx + off - tw,
-                            y_mid: br_y,
-                            height: br_h,
-                            fog,
-                        },
-                    );
+                    draw_skybridge(c, fb, pal, sx - off + tw, sx + off - tw, br_y, br_h, fog);
                 }
                 if tier >= 1 && h_a >= 10 {
                     draw_crown(
                         c,
                         fb,
                         pal,
-                        &CrownSpec {
-                            cx: sx - off,
-                            top_y: sy - pod_h - h_a,
-                            hw: tw,
-                            spire_h: h_a / 5,
-                            fog,
-                            seed: seed + 23,
-                        },
+                        sx - off,
+                        sy - pod_h - h_a,
+                        tw,
+                        h_a / 5,
+                        fog,
+                        seed + 23,
                     );
                 }
             }
@@ -998,48 +896,58 @@ fn draw_kitbash_building(
     }
 }
 
-fn build_tier_slot(row: &RowContext, sc: &SideContext, tier: i32) -> Option<TierSlot> {
-    let seed = (row.row_id * 29 + tier * 7 + if sc.side < 0 { 3 } else { 17 }) as u32;
+#[allow(clippy::too_many_arguments)]
+fn build_tier_slot(
+    row_id: i32,
+    road_cx: f32,
+    px_per_u: f32,
+    fog: f32,
+    biome: BiomeKind,
+    side: i32,
+    zone: DistrictZone,
+    tier: i32,
+) -> Option<TierSlot> {
+    let seed = (row_id * 29 + tier * 7 + if side < 0 { 3 } else { 17 }) as u32;
     let h0 = hash_u32(seed);
     let occ = h0 & 7;
 
     match tier {
         0 | 2 => {
-            if sc.zone == DistrictZone::CivicCampus && occ < 3 {
+            if zone == DistrictZone::CivicCampus && occ < 3 {
                 return None;
             }
-            if sc.zone != DistrictZone::CivicCampus && occ < 2 {
+            if zone != DistrictZone::CivicCampus && occ < 2 {
                 return None;
             }
         }
         _ => {
-            if sc.zone == DistrictZone::Downtown && occ == 0 {
+            if zone == DistrictZone::Downtown && occ == 0 {
                 return None;
             }
-            if sc.zone != DistrictZone::Downtown && occ < 2 {
+            if zone != DistrictZone::Downtown && occ < 2 {
                 return None;
             }
         }
     }
 
     let mut archetype = Archetype::from_rem5((h0 >> 4) % 5);
-    if sc.zone == DistrictZone::CivicCampus && (h0 & 1) != 0 {
+    if zone == DistrictZone::CivicCampus && (h0 & 1) != 0 {
         archetype = Archetype::DomePavilion;
     }
-    if sc.zone == DistrictZone::Industrial && archetype == Archetype::DomePavilion {
+    if zone == DistrictZone::Industrial && archetype == Archetype::DomePavilion {
         archetype = Archetype::TaperedArcology;
     }
-    if row.biome == BiomeKind::Coast && tier == 0 {
+    if biome == BiomeKind::Coast && tier == 0 {
         archetype = Archetype::DomePavilion;
     }
-    if row.biome == BiomeKind::Alpine && archetype == Archetype::TwinShaftComplex {
+    if biome == BiomeKind::Alpine && archetype == Archetype::TwinShaftComplex {
         archetype = Archetype::TaperedArcology;
     }
 
     let (w_u, mut h_u) = match tier {
         0 => (
             0.38 + hash_f(seed + 2) * 0.20,
-            if sc.zone == DistrictZone::Downtown {
+            if zone == DistrictZone::Downtown {
                 0.72
             } else {
                 0.52
@@ -1047,7 +955,7 @@ fn build_tier_slot(row: &RowContext, sc: &SideContext, tier: i32) -> Option<Tier
         ),
         1 => (
             0.48 + hash_f(seed + 2) * 0.30,
-            if sc.zone == DistrictZone::CivicCampus {
+            if zone == DistrictZone::CivicCampus {
                 1.15
             } else {
                 1.55
@@ -1055,19 +963,19 @@ fn build_tier_slot(row: &RowContext, sc: &SideContext, tier: i32) -> Option<Tier
         ),
         _ => (
             0.78 + hash_f(seed + 2) * 0.52,
-            if sc.zone == DistrictZone::CivicCampus {
+            if zone == DistrictZone::CivicCampus {
                 2.05
             } else {
                 2.65
             } + hash_f(seed + 3) * 1.95,
         ),
     };
-    if row.biome == BiomeKind::Coast {
+    if biome == BiomeKind::Coast {
         h_u *= 0.82;
     }
 
-    let hw = ((w_u * row.px_per_u) as i32).max(1);
-    let bh = (h_u * row.px_per_u) as i32;
+    let hw = ((w_u * px_per_u) as i32).max(1);
+    let bh = (h_u * px_per_u) as i32;
     if bh < 3 {
         return None;
     }
@@ -1080,58 +988,51 @@ fn build_tier_slot(row: &RowContext, sc: &SideContext, tier: i32) -> Option<Tier
     let lateral = lat_min + hash_f(seed + 1) * lat_rng;
 
     Some(TierSlot {
-        sx: (row.road_cx + sc.side as f32 * lateral * row.px_per_u) as i32,
+        sx: (road_cx + side as f32 * lateral * px_per_u) as i32,
         hw,
         bh,
         archetype,
-        fog: row.fog * fog_scale,
+        fog: fog * fog_scale,
         seed,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn maybe_draw_inter_tier_bridge(
     c: &FrameCtx,
     fb: &mut Framebuffer,
     pal: &ArchPalette,
-    row: &RowContext,
-    sc: &SideContext,
-    pair: (Option<TierSlot>, Option<TierSlot>),
+    sy: i32,
+    br_h: i32,
+    biome: BiomeKind,
+    side: i32,
+    zone: DistrictZone,
+    outer: Option<&TierSlot>,
+    inner: Option<&TierSlot>,
     outer_tier: i32,
 ) {
-    let (Some(outer), Some(inner)) = pair else {
+    let (Some(outer), Some(inner)) = (outer, inner) else {
         return;
     };
-    if row.br_h < 2 {
+    if br_h < 2 {
         return;
     }
     let bh_hash = hash_u32(outer.seed ^ 0x51a7);
     let want_bridge = if outer_tier == 2 {
-        (sc.zone == DistrictZone::Downtown || row.biome == BiomeKind::Alpine) && (bh_hash & 3) == 0
+        (zone == DistrictZone::Downtown || biome == BiomeKind::Alpine) && (bh_hash & 3) == 0
     } else {
-        (sc.zone != DistrictZone::CivicCampus || row.biome == BiomeKind::Alpine)
-            && (bh_hash & 1) == 0
+        (zone != DistrictZone::CivicCampus || biome == BiomeKind::Alpine) && (bh_hash & 1) == 0
     };
     if !want_bridge {
         return;
     }
     let min_h = outer.bh.min(inner.bh);
     if min_h >= 10 {
-        let y_br = row.sy - (min_h * 58) / 100;
-        let x_a = outer.sx - sc.side * (outer.hw / 4);
+        let y_br = sy - (min_h * 58) / 100;
+        let x_a = outer.sx - side * (outer.hw / 4);
         let x_b = inner.sx;
         let br_fog = 0.5 * (outer.fog + inner.fog);
-        draw_skybridge(
-            c,
-            fb,
-            pal,
-            &BridgeSpec {
-                x_a,
-                x_b,
-                y_mid: y_br,
-                height: row.br_h,
-                fog: br_fog,
-            },
-        );
+        draw_skybridge(c, fb, pal, x_a, x_b, y_br, br_h, br_fog);
     }
 }
 
@@ -1183,15 +1084,6 @@ pub fn draw_urban_blocks(c: &FrameCtx, fb: &mut Framebuffer) {
 
         let district_id = floor_i(row_id as f32 / 6.0);
         let br_h = ((0.16 * px_per_u) as i32).min(5);
-        let row = RowContext {
-            row_id,
-            sy,
-            road_cx,
-            px_per_u,
-            fog,
-            biome,
-            br_h,
-        };
 
         for side in [-1, 1] {
             // Keep ocean side open on Sunset Coast for uninterrupted sun reflection.
@@ -1200,29 +1092,50 @@ pub fn draw_urban_blocks(c: &FrameCtx, fb: &mut Framebuffer) {
             }
 
             let dist_h = hash_u32((district_id * 97 + if side < 0 { 13 } else { 29 }) as u32);
-            let sc = SideContext {
-                side,
-                zone: DistrictZone::from_rem3(dist_h % 3),
-            };
+            let zone = DistrictZone::from_rem3(dist_h % 3);
 
             // Precompute the 3 lateral tiers aligned to the ground street grid.
-            let slot0 = build_tier_slot(&row, &sc, 0);
-            let slot1 = build_tier_slot(&row, &sc, 1);
-            let slot2 = build_tier_slot(&row, &sc, 2);
+            let slot0 = build_tier_slot(row_id, road_cx, px_per_u, fog, biome, side, zone, 0);
+            let slot1 = build_tier_slot(row_id, road_cx, px_per_u, fog, biome, side, zone, 1);
+            let slot2 = build_tier_slot(row_id, road_cx, px_per_u, fog, biome, side, zone, 2);
 
             // Draw outer-to-inner: tier 2 -> bridge -> tier 1 -> bridge -> tier 0.
-            if let Some(sl) = slot2 {
-                draw_kitbash_building(c, fb, pal, &row, &sl, side, 2);
+            if let Some(sl) = &slot2 {
+                draw_kitbash_building(c, fb, pal, sy, biome, sl, side, 2);
             }
-            maybe_draw_inter_tier_bridge(c, fb, pal, &row, &sc, (slot2, slot1), 2);
+            maybe_draw_inter_tier_bridge(
+                c,
+                fb,
+                pal,
+                sy,
+                br_h,
+                biome,
+                side,
+                zone,
+                slot2.as_ref(),
+                slot1.as_ref(),
+                2,
+            );
 
-            if let Some(sl) = slot1 {
-                draw_kitbash_building(c, fb, pal, &row, &sl, side, 1);
+            if let Some(sl) = &slot1 {
+                draw_kitbash_building(c, fb, pal, sy, biome, sl, side, 1);
             }
-            maybe_draw_inter_tier_bridge(c, fb, pal, &row, &sc, (slot1, slot0), 1);
+            maybe_draw_inter_tier_bridge(
+                c,
+                fb,
+                pal,
+                sy,
+                br_h,
+                biome,
+                side,
+                zone,
+                slot1.as_ref(),
+                slot0.as_ref(),
+                1,
+            );
 
-            if let Some(sl) = slot0 {
-                draw_kitbash_building(c, fb, pal, &row, &sl, side, 0);
+            if let Some(sl) = &slot0 {
+                draw_kitbash_building(c, fb, pal, sy, biome, sl, side, 0);
             }
         }
     }

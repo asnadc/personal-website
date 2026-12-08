@@ -4,6 +4,7 @@ Allow: /
 
 # Prevent indexing of local source/build files if uploaded by mistake
 Disallow: /template.html
+Disallow: /.cargo/
 Disallow: /src/
 Disallow: /Cargo.toml
 Disallow: /Cargo.lock
