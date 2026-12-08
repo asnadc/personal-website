@@ -1,10 +1,10 @@
 # asnadc.com
 
-**Single-file personal landing page and procedural Amiga-inspired demoscene engine**, written in freestanding C99, compiled to WebAssembly, and live at **[asnadc.com](https://asnadc.com)**.
+**Single-file personal landing page and procedural Amiga-inspired demoscene engine**, written in freestanding `#![no_std]` Rust, compiled to WebAssembly with zero dependencies, and live at **[asnadc.com](https://asnadc.com)**.
 
 ## Concept
 
-This project rejects bloated frontend toolchains and runtime dependencies in favor of low-level software rendering and raw web standards. The entire visual engine, viewport sizing, frame pacing, and input physics are written in freestanding C99, compiled to a minimal WebAssembly binary, and inlined into a single self-contained `index.html` designed for plain static hosting.
+This project rejects bloated frontend toolchains and runtime dependencies in favor of low-level software rendering and raw web standards. The entire visual engine, viewport sizing, frame pacing, and input physics are written in zero-dependency `#![no_std]` Rust (Edition 2024), compiled directly to WebAssembly Core 1.0 without `wasm-bindgen` or external crates, and inlined into a single self-contained `index.html` designed for plain static hosting.
 
 ## Controls
 
@@ -17,9 +17,10 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ## Technical Stack
 
-* **Engine:** Freestanding C99 (`-std=c99 -ffreestanding -fno-builtin -nostdlib`, zero `libc`/`libm` dependencies)
-* **Compilation Target:** WebAssembly (`wasm32`, `-mcpu=mvp -mnontrapping-fptoint`), size-optimized with `-Oz`, LTO (`--lto-O2`), `--gc-sections`, a bounded stack placed before static data (`--stack-first`, `stack-size=16384`), and optional `wasm-opt` (`--mvp-features --enable-nontrapping-float-to-int --converge`) post-processing
-* **Graphics:** Adaptive RGBA software framebuffer in static linear memory (`320×180` on widescreen 16:9+, dynamically matched to the viewport aspect ratio near a `57.6k`-pixel budget on narrower/portrait screens within a `65,536`-pixel static buffer), blitted to an opaque Canvas 2D (`{ alpha: false }`, `image-rendering: pixelated`)
+* **Engine:** Freestanding `#![no_std]` Rust (Edition 2024, zero crates, zero `libm`, zero `wasm-bindgen`, panic-free release paths with no formatting/panic strings in the output binary)
+* **Compilation Target:** WebAssembly Core 1.0 (`wasm32v1-none` with `+nontrapping-fptoint`), size-optimized with `opt-level = "z"`, fat LTO, single codegen unit, `--gc-sections`, `--strip-all`, a bounded 16 KB stack placed before static data (`--stack-first`, `-zstack-size=16384`), BSS-placed static framebuffer, and optional `wasm-opt` (`--mvp-features --enable-nontrapping-float-to-int --converge`) post-processing
+* **Graphics:** Adaptive RGBA software framebuffer in static linear memory (`320×180` on widescreen 16:9+, dynamically matched to the viewport aspect ratio near a `57.6k`-pixel budget on narrower/portrait screens within a `65,536`-pixel static buffer), blitted zero-copy to an opaque Canvas 2D (`{ alpha: false }`, `image-rendering: pixelated`)
+* **Verification:** Host test suite (`cargo test`) covering math primitives, viewport resize/hysteresis, input physics, and bit-exact golden-frame hashes across all biomes and control states
 * **Packaging:** Portable Base64-inlined Wasm assembled, stream-injected, validated, and atomically written into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
 * **Assets:** URL-encoded inline SVG favicon and native system fonts
 * **External Dependencies:** None
@@ -28,23 +29,42 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ```text
 .
-├── demo.c          # Freestanding C99 procedural engine, sizing, pacing, and input physics
-├── template.html   # Page markup, CSS, and minimal Wasm DOM bridge
-├── build.sh        # Compiles demo.c -> demo.wasm and embeds it into index.html
-├── index.html      # Self-contained build artifact
-├── robots.txt      # Crawler rules
-├── LICENSE         # MIT License
+├── Cargo.toml           # Crate manifest, release size profile, and lints
+├── .cargo/config.toml   # wasm32v1-none target features and linker flags
+├── src/
+│   ├── lib.rs           # C-ABI Wasm exports, BSS engine state, and panic handler
+│   ├── math.rs          # Freestanding trigonometry, sqrt, hashing, and interpolation
+│   ├── color.rs         # ABGR packing, 4x4 Bayer dithering, scanlines, and blending
+│   ├── fb.rs            # Static framebuffer, portrait scaling, and clipping primitives
+│   ├── input.rs         # Frame pacing, pointer drag, and keyboard smoothing physics
+│   ├── scene.rs         # Biome cycle weights and immutable per-frame render context
+│   └── layers/
+│       ├── mod.rs       # 11-layer Painter's Algorithm pipeline and golden-frame tests
+│       ├── sky.rs       # Sky gradient, copperbars, stars, aurora, sun, and clouds
+│       ├── terrain.rs   # Parallax mountains and perspective street/ocean ground
+│       ├── urban.rs     # Multi-tier kitbashed urban blocks, domes, crowns, skybridges
+│       └── entities.rs  # Articulated bird flock, alpine snow, and hover-glider
+├── template.html        # Page markup, CSS, and minimal Wasm DOM bridge
+├── build.sh             # Builds wasm32v1-none -> demo.wasm and embeds into index.html
+├── index.html           # Self-contained build artifact
+├── robots.txt           # Crawler rules
+├── LICENSE              # MIT License
 └── README.md
 ```
 
 ## Build & Usage
 
 ### Requirements
-* A Linux / Unix environment with `bash`, `clang` (with `wasm32` target support), `lld`, `base64`, and `awk` installed.
-* Optional: `wasm-opt` (Binaryen) for additional WebAssembly size reduction.
+* Rust `1.100+` with the `wasm32v1-none` target (`rustup target add wasm32v1-none`)
+* A Linux / Unix environment with `bash`, `base64`, and `awk`
+* Optional: `wasm-opt` (Binaryen) for additional WebAssembly size reduction
 
-### Build
+### Test & Build
+
 ```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo clippy --target wasm32v1-none -- -D warnings
 chmod +x build.sh
 ./build.sh
 ```

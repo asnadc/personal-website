@@ -3,13 +3,11 @@
 //! All helpers are panic-free so LLVM/LTO eliminates `core::panicking` and
 //! `core::fmt` entirely from the final `wasm32v1-none` binary.
 
-#[inline]
 pub fn floor_i(x: f32) -> i32 {
     let i = x as i32;
     if x < i as f32 { i - 1 } else { i }
 }
 
-#[inline]
 pub fn round_i(x: f32) -> i32 {
     floor_i(x + 0.5)
 }
@@ -44,12 +42,10 @@ pub const fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-#[inline]
 pub fn wrap_f(x: f32, period: f32) -> f32 {
     x - period * (floor_i(x / period) as f32)
 }
 
-#[inline]
 pub const fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let u = clamp_f((x - edge0) / (edge1 - edge0), 0.0, 1.0);
     u * u * (3.0 - 2.0 * u)
@@ -58,7 +54,6 @@ pub const fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 /// IEEE-754 half-exponent initial guess + 4 Newton-Raphson iterations.
 /// Converges to the exact same f32 bit pattern as the 16-iteration C99 loop
 /// with 4x fewer floating-point divisions and zero `unsafe`.
-#[inline]
 pub const fn sqrt_f(x: f32) -> f32 {
     if x <= 0.0 || x.is_nan() {
         return 0.0;
@@ -71,7 +66,6 @@ pub const fn sqrt_f(x: f32) -> f32 {
 }
 
 /// Fast parabolic sine approximation with range reduction to `[-pi, pi]`.
-#[inline]
 pub fn fast_sin(mut x: f32) -> f32 {
     const TWO_PI: f32 = core::f32::consts::TAU;
     const INV_TWO_PI: f32 = 0.159_154_94_f32;
@@ -83,7 +77,6 @@ pub fn fast_sin(mut x: f32) -> f32 {
     0.225 * (y * ay - y) + y
 }
 
-#[inline]
 pub const fn hash_u32(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
@@ -93,7 +86,6 @@ pub const fn hash_u32(mut x: u32) -> u32 {
     x
 }
 
-#[inline]
 pub const fn hash_f(seed: u32) -> f32 {
     (hash_u32(seed) & 0xFFFF) as f32 / 65535.0
 }

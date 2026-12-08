@@ -4,6 +4,9 @@ Allow: /
 
 # Prevent indexing of local source/build files if uploaded by mistake
 Disallow: /template.html
-Disallow: /*.c$
+Disallow: /src/
+Disallow: /Cargo.toml
+Disallow: /Cargo.lock
+Disallow: /*.rs$
 Disallow: /*.sh$
 Disallow: /*.wasm$

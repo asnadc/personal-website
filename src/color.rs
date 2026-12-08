@@ -65,7 +65,6 @@ pub const fn scan_factor(y: i32) -> i32 {
 }
 
 impl Abgr {
-    #[inline]
     pub const fn from_rgb(r: i32, g: i32, b: i32) -> Self {
         let px = 0xFF00_0000u32
             | ((clamp255(b) as u32) << 16)
@@ -74,7 +73,6 @@ impl Abgr {
         Self(px)
     }
 
-    #[inline]
     pub const fn from_scanned_rgb(r: i32, g: i32, b: i32, scan: i32) -> Self {
         Self::from_rgb(
             apply_scan(r, scan),
@@ -83,7 +81,6 @@ impl Abgr {
         )
     }
 
-    #[inline]
     pub const fn blend_add(self, ar: i32, ag: i32, ab: i32) -> Self {
         let p = self.0;
         let r = (p & 0xFF) as i32 + ar;
@@ -92,7 +89,6 @@ impl Abgr {
         Self::from_rgb(r, g, b)
     }
 
-    #[inline]
     pub fn blend_alpha(self, sr: i32, sg: i32, sb: i32, mut a: f32) -> Self {
         if a > 1.0 {
             a = 1.0;

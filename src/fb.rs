@@ -1,7 +1,7 @@
 //! Adaptive static framebuffer and panic-free drawing primitives.
 //!
-//! Fields are laid out with `#[repr(C)]` so non-zero defaults (`w`, `h`) occupy
-//! only 8 bytes at the front while the 256 KB pixel array remains zeroed in BSS.
+//! `Framebuffer::zeroed()` initializes every field to zero so a static `Engine`
+//! lives entirely in `.bss` (0 bytes in the `.wasm` data section).
 
 use crate::color::{Abgr, scan_factor};
 use crate::math::{clamp_i, round_i, sqrt_f};
@@ -16,7 +16,6 @@ pub const MAX_W: i32 = 320;
 pub const MAX_H: i32 = 420;
 pub const MAX_PIXELS: usize = 65_536;
 
-#[repr(C)]
 pub struct Framebuffer {
     w: i32,
     h: i32,
@@ -37,6 +36,26 @@ impl Framebuffer {
             h: BASE_H,
             ready: false,
             pixels: [0; MAX_PIXELS],
+        }
+    }
+
+    /// All-zero constructor for static `.bss` placement in WebAssembly.
+    pub const fn zeroed() -> Self {
+        Self {
+            w: 0,
+            h: 0,
+            ready: false,
+            pixels: [0; MAX_PIXELS],
+        }
+    }
+
+    /// Populate default 320x180 dimensions if constructed via `zeroed()` and
+    /// ticked before the first `resize()` call.
+    #[inline]
+    pub fn ensure_dims(&mut self) {
+        if self.w == 0 || self.h == 0 {
+            self.w = BASE_W;
+            self.h = BASE_H;
         }
     }
 
@@ -142,7 +161,6 @@ impl Framebuffer {
         }
     }
 
-    #[inline]
     pub fn put_px(&mut self, x: i32, y: i32, r: i32, g: i32, b: i32) {
         if x < 0 || x >= self.w || y < 0 || y >= self.h {
             return;
@@ -154,18 +172,6 @@ impl Framebuffer {
         }
     }
 
-    #[inline]
-    pub fn put_raw(&mut self, x: i32, y: i32, px: Abgr) {
-        if x < 0 || x >= self.w || y < 0 || y >= self.h {
-            return;
-        }
-        let idx = (y * self.w + x) as usize;
-        if let Some(slot) = self.pixels.get_mut(idx) {
-            *slot = px.0;
-        }
-    }
-
-    #[inline]
     pub fn blend_add(&mut self, x: i32, y: i32, ar: i32, ag: i32, ab: i32) {
         if x < 0 || x >= self.w || y < 0 || y >= self.h {
             return;
@@ -176,7 +182,6 @@ impl Framebuffer {
         }
     }
 
-    #[inline]
     pub fn blend_alpha(&mut self, x: i32, y: i32, sr: i32, sg: i32, sb: i32, a: f32) {
         if x < 0 || x >= self.w || y < 0 || y >= self.h || a <= 0.0 || a.is_nan() {
             return;
@@ -187,7 +192,6 @@ impl Framebuffer {
         }
     }
 
-    #[inline]
     pub fn draw_hline(&mut self, mut x0: i32, mut x1: i32, y: i32, r: i32, g: i32, b: i32) {
         if y < 0 || y >= self.h {
             return;
@@ -241,7 +245,7 @@ mod tests {
 
     #[test]
     fn resize_hysteresis_matches_c99_oracle() {
-        let mut fb = Framebuffer::new();
+        let mut fb = Framebuffer::zeroed();
         let (p1, c1) = fb.resize(390, 844);
         assert_eq!((p1 >> 16, p1 & 0xFFFF, c1), (162, 352, true));
 

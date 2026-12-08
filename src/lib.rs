@@ -14,10 +14,6 @@ use input::SimState;
 use scene::FrameCtx;
 
 /// Self-contained renderer and simulation engine.
-///
-/// `#[repr(C)]` keeps `fb` first (8 non-zero header bytes followed by zeroed
-/// pixel memory and zeroed `SimState`) so the 256 KB framebuffer stays in BSS.
-#[repr(C)]
 pub struct Engine {
     pub fb: Framebuffer,
     pub sim: SimState,
@@ -33,6 +29,14 @@ impl Engine {
     pub const fn new() -> Self {
         Self {
             fb: Framebuffer::new(),
+            sim: SimState::new(),
+        }
+    }
+
+    /// All-zero constructor so `static ENGINE` is placed in `.bss` (0 data bytes).
+    pub const fn zeroed() -> Self {
+        Self {
+            fb: Framebuffer::zeroed(),
             sim: SimState::new(),
         }
     }
@@ -57,6 +61,7 @@ impl Engine {
         if !self.sim.advance(dt) {
             return 0;
         }
+        self.fb.ensure_dims();
         let ctx = FrameCtx::new(
             self.fb.width(),
             self.fb.height(),
@@ -87,7 +92,7 @@ impl EngineCell {
     }
 }
 
-static ENGINE: EngineCell = EngineCell(UnsafeCell::new(Engine::new()));
+static ENGINE: EngineCell = EngineCell(UnsafeCell::new(Engine::zeroed()));
 
 #[unsafe(no_mangle)]
 pub extern "C" fn get_fb() -> *mut u32 {
@@ -137,7 +142,7 @@ mod tests {
 
     #[test]
     fn full_engine_150_tick_simulation_matches_c99_oracle_bit_exact() {
-        let mut engine = Engine::new();
+        let mut engine = Engine::zeroed();
         assert_eq!(engine.resize(1920, 1080), (320 << 16) | 180);
 
         let mut rendered = 0;
@@ -162,5 +167,13 @@ mod tests {
 
         assert_eq!(rendered, 135);
         assert_eq!(fnv1a_fb(engine.fb.as_slice()), 0xb407_148e_08e4_6f43);
+    }
+
+    #[test]
+    fn zeroed_engine_defaults_to_base_dims_before_resize() {
+        let mut engine = Engine::zeroed();
+        assert_eq!(engine.tick(0.05), 1);
+        assert_eq!((engine.fb.width(), engine.fb.height()), (320, 180));
+        assert_eq!(fnv1a_fb(engine.fb.as_slice()), 0xacd2_8f81_4dff_2194);
     }
 }
