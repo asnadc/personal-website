@@ -3,12 +3,13 @@
 pub mod entities;
 pub mod sky;
 pub mod terrain;
+pub mod urban;
 
 use crate::fb::Framebuffer;
 use crate::scene::FrameCtx;
 
-/// Render upper-hemisphere backdrop layers 1 through 7 in Painter's Algorithm order.
-pub fn render_backdrop(c: &FrameCtx, fb: &mut Framebuffer) {
+/// Render all 11 procedural layers in Painter's Algorithm order (back to front).
+pub fn render_journey(c: &FrameCtx, fb: &mut Framebuffer) {
     sky::draw_sky(c, fb);
     sky::draw_stars(c, fb);
     sky::draw_aurora(c, fb);
@@ -16,6 +17,10 @@ pub fn render_backdrop(c: &FrameCtx, fb: &mut Framebuffer) {
     sky::draw_clouds(c, fb);
     terrain::draw_mountains(c, fb);
     entities::draw_birds(c, fb);
+    terrain::draw_ground(c, fb);
+    urban::draw_urban_blocks(c, fb);
+    entities::draw_snow(c, fb);
+    entities::draw_vehicle(c, fb);
 }
 
 #[cfg(test)]
@@ -34,7 +39,7 @@ mod tests {
     }
 
     #[test]
-    fn coast_layers_1_to_7_match_c99_oracle_step_by_step() {
+    fn coast_all_11_layers_match_c99_oracle_step_by_step() {
         let mut fb = Framebuffer::new();
         fb.resize(1920, 1080);
         let c = FrameCtx::new(fb.width(), fb.height(), 20.0, 20.0, 0.0, 0.0);
@@ -59,10 +64,22 @@ mod tests {
 
         entities::draw_birds(&c, &mut fb);
         assert_eq!(fnv1a_fb(fb.as_slice()), 0xb4f8_5411_dfc2_133c, "birds");
+
+        terrain::draw_ground(&c, &mut fb);
+        assert_eq!(fnv1a_fb(fb.as_slice()), 0x3b66_3c7f_a686_e267, "ground");
+
+        urban::draw_urban_blocks(&c, &mut fb);
+        assert_eq!(fnv1a_fb(fb.as_slice()), 0xe8b5_2c3c_69b4_82e6, "urban");
+
+        entities::draw_snow(&c, &mut fb);
+        assert_eq!(fnv1a_fb(fb.as_slice()), 0xe8b5_2c3c_69b4_82e6, "snow");
+
+        entities::draw_vehicle(&c, &mut fb);
+        assert_eq!(fnv1a_fb(fb.as_slice()), 0x3f5c_3ab7_7275_d786, "vehicle");
     }
 
     #[test]
-    fn alpine_layers_1_to_7_match_c99_oracle_step_by_step() {
+    fn alpine_all_11_layers_match_c99_oracle_step_by_step() {
         let mut fb = Framebuffer::new();
         fb.resize(1920, 1080);
         let c = FrameCtx::new(fb.width(), fb.height(), 35.0, 35.0, 0.0, 0.0);
@@ -84,10 +101,22 @@ mod tests {
 
         entities::draw_birds(&c, &mut fb);
         assert_eq!(fnv1a_fb(fb.as_slice()), 0x2385_999e_d9ee_8d74, "birds");
+
+        terrain::draw_ground(&c, &mut fb);
+        assert_eq!(fnv1a_fb(fb.as_slice()), 0xbe0a_afd4_4d17_9675, "ground");
+
+        urban::draw_urban_blocks(&c, &mut fb);
+        assert_eq!(fnv1a_fb(fb.as_slice()), 0x3d3f_254e_1b75_8602, "urban");
+
+        entities::draw_snow(&c, &mut fb);
+        assert_eq!(fnv1a_fb(fb.as_slice()), 0x3a16_f05f_3c3d_ed6a, "snow");
+
+        entities::draw_vehicle(&c, &mut fb);
+        assert_eq!(fnv1a_fb(fb.as_slice()), 0xb54a_d021_825a_41d6, "vehicle");
     }
 
     #[test]
-    fn backdrop_scenes_match_c99_oracle_bit_exact() {
+    fn full_12_golden_frames_match_c99_oracle_bit_exact() {
         struct GoldenScene {
             name: &'static str,
             vw: i32,
@@ -108,7 +137,17 @@ mod tests {
                 jt: 0.05,
                 steer: 0.0,
                 thr: 0.0,
-                expected_hash: 0x8b02_0b02_e170_4f97,
+                expected_hash: 0xacd2_8f81_4dff_2194,
+            },
+            GoldenScene {
+                name: "intro_morph",
+                vw: 1920,
+                vh: 1080,
+                t: 1.50,
+                jt: 1.50,
+                steer: 0.0,
+                thr: 0.0,
+                expected_hash: 0x8c09_d38d_fa1c_65c7,
             },
             GoldenScene {
                 name: "valley",
@@ -118,7 +157,17 @@ mod tests {
                 jt: 8.00,
                 steer: 0.0,
                 thr: 0.0,
-                expected_hash: 0x9e62_8c0d_7b07_3ffa,
+                expected_hash: 0x0b71_9164_327b_1c76,
+            },
+            GoldenScene {
+                name: "val_to_coast",
+                vw: 1920,
+                vh: 1080,
+                t: 13.00,
+                jt: 13.00,
+                steer: 0.2,
+                thr: 0.0,
+                expected_hash: 0x6425_173f_3a65_5ff6,
             },
             GoldenScene {
                 name: "coast",
@@ -128,7 +177,17 @@ mod tests {
                 jt: 20.00,
                 steer: 0.0,
                 thr: 0.0,
-                expected_hash: 0xb4f8_5411_dfc2_133c,
+                expected_hash: 0x3f5c_3ab7_7275_d786,
+            },
+            GoldenScene {
+                name: "coast_to_alp",
+                vw: 1920,
+                vh: 1080,
+                t: 28.00,
+                jt: 28.00,
+                steer: -0.3,
+                thr: 0.0,
+                expected_hash: 0xf224_3fca_1157_bd6d,
             },
             GoldenScene {
                 name: "alpine",
@@ -138,27 +197,17 @@ mod tests {
                 jt: 35.00,
                 steer: 0.0,
                 thr: 0.0,
-                expected_hash: 0x2385_999e_d9ee_8d74,
+                expected_hash: 0xb54a_d021_825a_41d6,
             },
             GoldenScene {
-                name: "portrait_coast",
-                vw: 390,
-                vh: 844,
-                t: 20.00,
-                jt: 20.00,
-                steer: 0.30,
-                thr: 0.40,
-                expected_hash: 0xff63_1412_2dfb_e71a,
-            },
-            GoldenScene {
-                name: "shooting_star",
+                name: "alp_to_val",
                 vw: 1920,
                 vh: 1080,
-                t: 7.75,
-                jt: 7.75,
+                t: 43.00,
+                jt: 43.00,
                 steer: 0.0,
                 thr: 0.0,
-                expected_hash: 0x64e8_cd86_24dd_b60d,
+                expected_hash: 0x7abe_f1ab_ecf0_0de6,
             },
             GoldenScene {
                 name: "steer_boost",
@@ -168,7 +217,37 @@ mod tests {
                 jt: 10.00,
                 steer: 0.85,
                 thr: 0.95,
-                expected_hash: 0x4946_9570_6b60_7dc6,
+                expected_hash: 0x4dc3_f51f_af98_279e,
+            },
+            GoldenScene {
+                name: "steer_brake",
+                vw: 1920,
+                vh: 1080,
+                t: 22.00,
+                jt: 22.00,
+                steer: -0.75,
+                thr: -0.85,
+                expected_hash: 0x179e_e627_b9b4_777a,
+            },
+            GoldenScene {
+                name: "portrait_coast",
+                vw: 390,
+                vh: 844,
+                t: 20.00,
+                jt: 20.00,
+                steer: 0.30,
+                thr: 0.40,
+                expected_hash: 0xfac2_55c9_3171_0c53,
+            },
+            GoldenScene {
+                name: "shooting_star",
+                vw: 1920,
+                vh: 1080,
+                t: 7.75,
+                jt: 7.75,
+                steer: 0.0,
+                thr: 0.0,
+                expected_hash: 0xd0fe_7b5c_cd9f_a652,
             },
         ];
 
@@ -176,11 +255,11 @@ mod tests {
             let mut fb = Framebuffer::new();
             fb.resize(s.vw, s.vh);
             let c = FrameCtx::new(fb.width(), fb.height(), s.t, s.jt, s.steer, s.thr);
-            render_backdrop(&c, &mut fb);
+            render_journey(&c, &mut fb);
             assert_eq!(
                 fnv1a_fb(fb.as_slice()),
                 s.expected_hash,
-                "backdrop hash mismatch on scene `{}`",
+                "full golden frame hash mismatch on scene `{}`",
                 s.name
             );
         }

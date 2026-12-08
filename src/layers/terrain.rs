@@ -1,10 +1,11 @@
-//! Terrain layers: parallax mountain silhouettes (far + near ridges with snowcaps).
-//! Perspective street/coast ground layer will be added in Step 4.
+//! Terrain layers: parallax mountain silhouettes (far + near ridges with
+//! snowcaps) and curving perspective ground (cyber grid -> synchronized urban
+//! street grid + coastal ocean reflection).
 
-use crate::color::{Abgr, scan_factor};
-use crate::fb::Framebuffer;
-use crate::math::{fast_sin, lerp_f, smoothstep};
-use crate::scene::FrameCtx;
+use crate::color::{Abgr, bayer_row, scan_factor};
+use crate::fb::{BASE_GROUND_H, Framebuffer};
+use crate::math::{depth_fog, fast_sin, floor_i, lerp_f, smoothstep};
+use crate::scene::{BLOCK_SPACING, DEPTH_BASE, FrameCtx, GROUND_X_SCALE, TRAVEL_SPEED};
 
 struct RidgeStyle {
     snow_lo: f32,
@@ -219,5 +220,284 @@ pub fn draw_mountains(c: &FrameCtx, fb: &mut Framebuffer) {
             },
             &near_col,
         );
+    }
+}
+
+/// Layer 8: curving perspective ground morphing from intro cyber grid into a
+/// synchronized urban street grid and Sunset Coast shimmering ocean.
+pub fn draw_ground(c: &FrameCtx, fb: &mut Framebuffer) {
+    let sway = fast_sin(c.t * 0.4) * 1.4 * (1.0 - c.world_vis);
+    let travel = c.journey_t * TRAVEL_SPEED;
+
+    // Frame-invariant horizon glow palette.
+    let hgr = c.scene_mix(22.0, 85.0, 32.0);
+    let hgg = c.scene_mix(95.0, 46.0, 95.0);
+    let hgb = c.scene_mix(145.0, 54.0, 145.0);
+
+    // Frame-invariant scene road/edge/dash tint multipliers.
+    let edge_tint_r = c.scene_mix(24.0, 185.0, 95.0);
+    let edge_tint_g = c.scene_mix(155.0, 115.0, 215.0);
+    let edge_tint_b = c.scene_mix(195.0, 95.0, 245.0);
+
+    let dash_tint_r = c.scene_mix(18.0, 140.0, 70.0);
+    let dash_tint_g = c.scene_mix(110.0, 90.0, 165.0);
+    let dash_tint_b = c.scene_mix(150.0, 80.0, 200.0);
+
+    let blend_cyber = c.world_vis < 1.0;
+    let has_coast = c.weights.coast > 0.0;
+    let depth_k = DEPTH_BASE * c.cam_scale;
+    let hglow_k = 0.20 * (BASE_GROUND_H / c.ground_h);
+    let inv_gnd_h = 1.0 / c.ground_h;
+    let inv_ws2 = 1.0 / (c.w_scale * c.w_scale);
+    let rip_amp = 7.0 * c.w_scale;
+    let ocean_t = c.t * 2.4;
+
+    for y in (c.horizon + 1)..c.h {
+        let dy = (y - c.horizon) as f32;
+        let norm_y = dy * inv_gnd_h;
+        let inv_y = 1.0 - norm_y;
+        let depth = depth_k / dy;
+        let fog = depth_fog(depth * c.w_scale);
+        let hglow = 1.0 / (1.0 + dy * hglow_k);
+
+        let road_cx = c.road_center_x(inv_y);
+
+        let gz = depth + travel;
+        let cz = floor_i(gz);
+        let fz = gz - cz as f32;
+        let z_line = fz < 0.08 || fz > 0.92;
+        let band = (floor_i(gz * 0.65) & 1) != 0;
+
+        // Cross-street coordinates synchronized with draw_urban_blocks().
+        let block_f = (gz - 0.55) * (1.0 / BLOCK_SPACING);
+        let block_row = floor_i(block_f);
+        let block_frac = block_f - block_row as f32;
+        let dist_mod = (block_row + 1).rem_euclid(6);
+        let is_cross_major = dist_mod == 0 && block_frac > 0.36 && block_frac < 0.72;
+        let is_cross_minor =
+            !is_cross_major && (block_row & 1) == 0 && block_frac > 0.45 && block_frac < 0.63;
+        let is_cross_road = is_cross_major || is_cross_minor;
+        let is_cross_mark = is_cross_major && block_frac > 0.52 && block_frac < 0.56;
+
+        // Row-invariant highway & synchronized city surface palettes.
+        let road_r = c.scene_mix(
+            if band { 10.0 } else { 8.0 },
+            if band { 24.0 } else { 20.0 },
+            if band { 26.0 } else { 22.0 },
+        );
+        let road_g = c.scene_mix(
+            if band { 24.0 } else { 20.0 },
+            if band { 20.0 } else { 17.0 },
+            if band { 42.0 } else { 36.0 },
+        );
+        let road_b = c.scene_mix(
+            if band { 44.0 } else { 38.0 },
+            if band { 38.0 } else { 33.0 },
+            if band { 64.0 } else { 56.0 },
+        );
+
+        // Urban street tarmac (Valley), coastal avenue (Coast), heated service track (Alpine).
+        let st_r = c.scene_mix(
+            if band { 7.0 } else { 5.0 },
+            if band { 20.0 } else { 17.0 },
+            if band { 24.0 } else { 20.0 },
+        );
+        let st_g = c.scene_mix(
+            if band { 18.0 } else { 15.0 },
+            if band { 16.0 } else { 13.0 },
+            if band { 40.0 } else { 35.0 },
+        );
+        let st_b = c.scene_mix(
+            if band { 35.0 } else { 30.0 },
+            if band { 32.0 } else { 28.0 },
+            if band { 62.0 } else { 54.0 },
+        );
+
+        // Sidewalk / promenade curb bordering the highway.
+        let sw_r = c.scene_mix(
+            if band { 16.0 } else { 13.0 },
+            if band { 44.0 } else { 38.0 },
+            if band { 68.0 } else { 58.0 },
+        );
+        let sw_g = c.scene_mix(
+            if band { 36.0 } else { 30.0 },
+            if band { 30.0 } else { 25.0 },
+            if band { 98.0 } else { 86.0 },
+        );
+        let sw_b = c.scene_mix(
+            if band { 58.0 } else { 50.0 },
+            if band { 48.0 } else { 42.0 },
+            if band { 128.0 } else { 114.0 },
+        );
+
+        // Building lot / urban plaza slabs (subtle tonal contrast vs. streets).
+        let lot_r = c.scene_mix(
+            if band { 11.0 } else { 9.0 },
+            if band { 36.0 } else { 30.0 },
+            if band { 88.0 } else { 76.0 },
+        );
+        let lot_g = c.scene_mix(
+            if band { 28.0 } else { 23.0 },
+            if band { 26.0 } else { 21.0 },
+            if band { 124.0 } else { 108.0 },
+        );
+        let lot_b = c.scene_mix(
+            if band { 46.0 } else { 40.0 },
+            if band { 42.0 } else { 35.0 },
+            if band { 156.0 } else { 140.0 },
+        );
+
+        // Row-invariant fog-scaled road and lane markings.
+        let edge_r = edge_tint_r * fog;
+        let edge_g = edge_tint_g * fog;
+        let edge_b = edge_tint_b * fog;
+        let dash_r = dash_tint_r * fog;
+        let dash_g = dash_tint_g * fog;
+        let dash_b = dash_tint_b * fog;
+        let curb_r = dash_r * 0.25;
+        let curb_g = dash_g * 0.25;
+        let curb_b = dash_b * 0.25;
+        let lane_r = dash_r * 0.42;
+        let lane_g = dash_g * 0.42;
+        let lane_b = dash_b * 0.42;
+        let cyb_r = 20.0 * fog;
+        let cyb_g = 165.0 * fog;
+        let cyb_b = 225.0 * fog;
+
+        let wave_row = if has_coast {
+            fast_sin(depth * 2.4 - c.t * 2.2)
+        } else {
+            0.0
+        };
+        let foam = 0.6 + 0.4 * wave_row;
+        let foam_r = 65.0 + foam * 55.0;
+        let foam_g = 75.0 + foam * 65.0;
+        let foam_b = 95.0 + foam * 65.0;
+        let ocean_phase = depth * 2.1 - ocean_t;
+
+        let hg_add_r = (hglow * hgr) as i32;
+        let hg_add_g = (hglow * hgg) as i32;
+        let hg_add_b = (hglow * hgb) as i32;
+
+        let sun_spec_k = (0.0022 + norm_y * 0.004) * inv_ws2;
+        let wx_step = depth * GROUND_X_SCALE;
+        let mut wx = -road_cx * wx_step + sway;
+
+        let scan = scan_factor(y);
+        let [bh0, bh1, bh2, bh3] = bayer_row(y).map(|v| ((i32::from(v) + 8) >> 1) - 4);
+
+        if let Some(row) = fb.row_mut(y) {
+            for (x, px) in row.iter_mut().enumerate() {
+                let awx = wx.abs();
+                let (sr, sg, sb) = if awx < 1.15 {
+                    let mut r = road_r;
+                    let mut g = road_g;
+                    let mut b = road_b;
+                    if awx > 1.02 {
+                        r += edge_r;
+                        g += edge_g;
+                        b += edge_b;
+                    } else if awx < 0.055 && band {
+                        r += dash_r;
+                        g += dash_g;
+                        b += dash_b;
+                    }
+                    (r, g, b)
+                } else {
+                    // Land-side synchronized urban street grid.
+                    let (mut lr, mut lg, mut lb) = if awx < 1.38 {
+                        // Raised curb & pedestrian promenade.
+                        let mut r = sw_r;
+                        let mut g = sw_g;
+                        let mut b = sw_b;
+                        if awx < 1.20 {
+                            r += curb_r;
+                            g += curb_g;
+                            b += curb_b;
+                        }
+                        (r, g, b)
+                    } else {
+                        let is_par_road =
+                            awx < 1.60 || (awx > 2.52 && awx < 2.82) || (awx > 4.28 && awx < 4.62);
+                        if is_par_road || is_cross_road {
+                            let mut r = st_r;
+                            let mut g = st_g;
+                            let mut b = st_b;
+                            let par_dash =
+                                band && ((awx > 2.64 && awx < 2.70) || (awx > 4.42 && awx < 4.48));
+                            let cross_dash =
+                                is_cross_mark && !is_par_road && (((awx * 3.0) as i32 & 1) == 0);
+                            if par_dash || cross_dash {
+                                r += lane_r;
+                                g += lane_g;
+                                b += lane_b;
+                            }
+                            (r, g, b)
+                        } else {
+                            (lot_r, lot_g, lot_b)
+                        }
+                    };
+
+                    // On Sunset Coast right side, blend smoothly into shoreline foam & ocean.
+                    if has_coast && wx > 0.0 {
+                        let (csr, csg, csb) = if wx < 1.38 {
+                            (foam_r, foam_g, foam_b)
+                        } else {
+                            let rip = fast_sin(wx * 1.9 + ocean_phase);
+                            let sun_dx = (x as f32 - c.sun_x) + rip * rip_amp;
+                            let sun_spec = 1.0 / (1.0 + sun_dx * sun_dx * sun_spec_k);
+                            let sparkle = if rip > 0.35 { (rip - 0.35) * 1.4 } else { 0.0 };
+                            let rip_norm = rip * 0.5 + 0.5;
+
+                            (
+                                10.0 + sun_spec * (165.0 + sparkle * 65.0),
+                                22.0 + sun_spec * (85.0 + sparkle * 50.0) + rip_norm * 8.0,
+                                54.0 + sun_spec * 45.0 + rip_norm * 18.0,
+                            )
+                        };
+                        lr = lerp_f(lr, csr, c.weights.coast);
+                        lg = lerp_f(lg, csg, c.weights.coast);
+                        lb = lerp_f(lb, csb, c.weights.coast);
+                    }
+                    (lr, lg, lb)
+                };
+
+                let (br, bg, bb) = if blend_cyber {
+                    let cx = floor_i(wx);
+                    let fx = wx - cx as f32;
+                    let x_line = fx < 0.075 || fx > 0.925;
+                    let checker = ((cx + cz) & 1) != 0;
+
+                    let mut cr = if checker { 3.0 } else { 1.0 };
+                    let mut cg = if checker { 18.0 } else { 11.0 };
+                    let mut cb = if checker { 46.0 } else { 30.0 };
+                    if x_line || z_line {
+                        cr += cyb_r;
+                        cg += cyb_g;
+                        cb += cyb_b;
+                    }
+                    (
+                        lerp_f(cr, sr, c.world_vis) as i32 + hg_add_r,
+                        lerp_f(cg, sg, c.world_vis) as i32 + hg_add_g,
+                        lerp_f(cb, sb, c.world_vis) as i32 + hg_add_b,
+                    )
+                } else {
+                    (
+                        sr as i32 + hg_add_r,
+                        sg as i32 + hg_add_g,
+                        sb as i32 + hg_add_b,
+                    )
+                };
+
+                let d = match x & 3 {
+                    0 => bh0,
+                    1 => bh1,
+                    2 => bh2,
+                    _ => bh3,
+                };
+                *px = Abgr::from_scanned_rgb(br + d, bg + d, bb + d, scan).0;
+                wx += wx_step;
+            }
+        }
     }
 }

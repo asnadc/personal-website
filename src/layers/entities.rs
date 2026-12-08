@@ -1,9 +1,9 @@
-//! Dynamic entities: upper-sky bird flock with articulated wings and spatial lighting.
-//! Alpine snow and third-person hover-glider will be added in Step 4.
+//! Dynamic entities: upper-sky bird flock with articulated wings, gentle
+//! drifting Alpine snow, and third-person flying hover-glider.
 
-use crate::fb::Framebuffer;
+use crate::fb::{BASE_GROUND_H, Framebuffer};
 use crate::math::{clamp_f, fast_sin, hash_f, lerp_f, round_i, smoothstep, wrap_f};
-use crate::scene::{FrameCtx, NUM_BIRDS};
+use crate::scene::{FrameCtx, NUM_BIRDS, NUM_SNOW};
 
 struct NearBirdParams {
     fx1: f32,
@@ -238,6 +238,216 @@ pub fn draw_birds(c: &FrameCtx, fb: &mut Framebuffer) {
                 let ra = (if w == 1 { 0.38 } else { 0.24 }) * light_k * alpha;
                 fb.blend_alpha(lx, cy + wy + 1, rim_r, rim_g, rim_b, ra);
                 fb.blend_alpha(rx, cy + wy + 1, rim_r, rim_g, rim_b, ra);
+            }
+        }
+    }
+}
+
+/// Layer 10: gentle drifting snow particles active in the Aurora Alpine scene.
+pub fn draw_snow(c: &FrameCtx, fb: &mut Framebuffer) {
+    if c.weights.alpine <= 0.01 {
+        return;
+    }
+
+    for i in 0..NUM_SNOW {
+        let id = (i as u32 + 53) * 7;
+        let x0 = hash_f(id) * c.w as f32;
+        let y0 = hash_f(id + 1) * c.h as f32;
+        let spd = 18.0 + hash_f(id + 2) * 26.0;
+        let drift = fast_sin(c.t * 1.2 + hash_f(id + 3) * core::f32::consts::TAU) * 14.0;
+
+        let sx = wrap_f(x0 + drift - c.journey_t * 12.0, c.w as f32) as i32;
+        let sy = wrap_f(y0 + c.t * spd, c.h as f32) as i32;
+
+        let a = (0.40 + 0.35 * hash_f(id + 4)) * c.weights.alpine;
+        fb.blend_alpha(sx, sy, 210, 240, 255, a);
+    }
+}
+
+/// Layer 11: retro-futuristic flying hover-glider (rear 3rd-person view).
+pub fn draw_vehicle(c: &FrameCtx, fb: &mut Framebuffer) {
+    let enter = c.ship_enter;
+    if enter <= 0.001 {
+        return;
+    }
+
+    let thr = c.throttle;
+    let boost = thr.max(0.0);
+    let brake = (-thr).max(0.0);
+
+    // Constant-frequency hover bob (no phase-sweep jitter during throttle ramps).
+    let bob = fast_sin(c.t * 2.5) * (2.2 - boost * 0.45);
+    let steer_scale = lerp_f(0.75, 1.0, c.w_scale);
+    let raw_dx =
+        (c.curve * 15.0 + fast_sin(c.t * 0.85) * 5.0) * c.w_scale + c.steer * 24.0 * steer_scale;
+    let max_dx = ((c.w / 2) as f32 - 22.0).max(8.0);
+
+    let ship_target_y = c.horizon as f32 + c.ground_h * (44.0 / BASE_GROUND_H) - thr * 4.5;
+    let cx_f = (c.w / 2) as f32 + clamp_f(raw_dx, -max_dx, max_dx);
+    let cy_f = lerp_f((c.h + 24) as f32, ship_target_y, enter) + bob;
+
+    let cx = round_i(cx_f);
+    let cy = round_i(cy_f);
+    let bank = c.curve * 0.24 + c.steer * 0.16;
+
+    // Soft ground shadow underneath the craft.
+    let shadow_y = round_i(lerp_f((c.h + 28) as f32, ship_target_y + 19.0, enter));
+    let shadow_w = (17.0 - bob * 0.5 - thr * 1.5) as i32;
+    for dy in -2_i32..=2 {
+        let row_w = shadow_w - dy.abs() * 4;
+        for dx in -row_w..=row_w {
+            fb.blend_alpha(cx + dx, shadow_y + dy, 0, 4, 14, 0.36 * enter);
+        }
+    }
+
+    // Soft aerodynamic wingtip contrails curving with flight path and speed.
+    let trail_len = 15 + (boost * 7.0 - brake * 5.0) as i32;
+    let trail_base = (0.34 + boost * 0.16 - brake * 0.14) * enter;
+    let trail_step_y = 0.85 + boost * 0.15;
+    for side in [-1_i32, 1] {
+        let tip_x = cx_f + (side * 19) as f32;
+        let tip_y = cy_f + 4.5 + (side * 19) as f32 * bank;
+
+        for s in 1..=trail_len {
+            let u = s as f32 / trail_len as f32;
+            let fade = (1.0 - u) * (1.0 - u) * trail_base;
+            let px =
+                (tip_x - (c.curve + c.steer * 0.6) * u * u * 7.5 + side as f32 * u * 2.5) as i32;
+            let py = (tip_y + s as f32 * trail_step_y) as i32;
+            fb.blend_alpha(px, py, 160, 232, 255, fade);
+            if s < trail_len / 2 {
+                fb.blend_alpha(px - side, py, 120, 210, 250, fade * 0.55);
+            }
+        }
+    }
+
+    // Swept delta wings with gentle banking tilt and subtle braking trim.
+    for dx in -20_i32..=20 {
+        let adx = dx.abs();
+        let tilt_y = (dx as f32 * bank) as i32;
+        let wy_top = cy - 1 + (adx / 5) + tilt_y;
+        let wy_bot = cy + 3 + (adx / 8) + tilt_y;
+
+        for y in wy_top..=wy_bot {
+            let (r, g, b) = if adx >= 17 {
+                (40, 225, 255)
+            } else if y == wy_top {
+                (120, 215, 250)
+            } else if y == wy_bot {
+                if brake > 0.05 && (6..=15).contains(&adx) {
+                    (
+                        12 + (195.0 * brake) as i32,
+                        26 + (72.0 * brake) as i32,
+                        52 + (32.0 * brake) as i32,
+                    )
+                } else {
+                    (12, 26, 52)
+                }
+            } else {
+                (24, 52, 88)
+            };
+            fb.put_px(cx + dx, y, r, g, b);
+        }
+    }
+
+    // Central fuselage body.
+    for dy in -5_i32..=4 {
+        let hw = (if dy < 0 { 6 + dy } else { 7 - dy / 2 }).max(2);
+        for dx in -hw..=hw {
+            let adx = dx.abs();
+            let (r, g, b) = if adx <= 1 && dy <= 0 {
+                (170, 235, 255)
+            } else if dy >= 3 {
+                (18, 34, 64)
+            } else {
+                (46, 88, 132)
+            };
+            fb.put_px(cx + dx, cy + dy, r, g, b);
+        }
+    }
+
+    // Glossy cockpit canopy.
+    for dy in -4_i32..=-1 {
+        let hw = if dy == -4 { 2 } else { 3 };
+        for dx in -hw..=hw {
+            let (r, g, b) = if dx == -1 && dy <= -2 {
+                (110, 230, 255)
+            } else {
+                (10, 32, 66)
+            };
+            fb.put_px(cx + dx, cy + dy, r, g, b);
+        }
+    }
+
+    // Twin rear ion thrusters with steady pulse, boost afterburner plumes, and brake dimming.
+    let pulse = (0.88 + 0.12 * fast_sin(c.t * 7.5))
+        * (1.0 + c.steer.abs() * 0.12)
+        * (1.0 + boost * 0.55 - brake * 0.45);
+    let plume_len = if boost > 0.02 {
+        3 + (boost * 11.0) as i32
+    } else {
+        0
+    };
+    let glow_y1 = 3 + (boost * 3.0) as i32;
+
+    for side in [-1_i32, 1] {
+        let tx = cx + side * 4;
+        let ty = cy + 3 + ((side * 4) as f32 * bank) as i32;
+
+        let core_r = lerp_f(200.0, 255.0, boost) as i32 - (65.0 * brake) as i32;
+        let core_g = lerp_f(248.0, 255.0, boost) as i32 - (45.0 * brake) as i32;
+        let core_b = 255 - (30.0 * brake) as i32;
+        fb.put_px(tx, ty, core_r, core_g, core_b);
+        fb.put_px(
+            tx + side,
+            ty,
+            90 + (95.0 * boost) as i32 - (35.0 * brake) as i32,
+            220 + (35.0 * boost) as i32 - (40.0 * brake) as i32,
+            255 - (25.0 * brake) as i32,
+        );
+
+        // Tapered afterburner ion plume trailing beneath each nozzle during boost.
+        if plume_len > 0 {
+            let sway_k = (c.curve + c.steer * 0.6) * 3.2;
+            for py_off in 1..=plume_len {
+                let u = py_off as f32 / (plume_len + 1) as f32;
+                let k = (1.0 - u)
+                    * (1.0 - u)
+                    * boost
+                    * enter
+                    * (0.90 + 0.10 * fast_sin(c.t * 12.0 + (py_off + side) as f32));
+                let px = tx - (sway_k * u * u) as i32;
+                let py = ty + py_off;
+
+                fb.blend_add(
+                    px,
+                    py,
+                    (165.0 * k) as i32,
+                    (235.0 * k) as i32,
+                    (255.0 * k) as i32,
+                );
+                if u < 0.65 {
+                    let edge_k = k * 0.55;
+                    let er = (45.0 * edge_k) as i32;
+                    let eg = (175.0 * edge_k) as i32;
+                    let eb = (245.0 * edge_k) as i32;
+                    fb.blend_add(px - 1, py, er, eg, eb);
+                    fb.blend_add(px + 1, py, er, eg, eb);
+                }
+            }
+        }
+
+        for gy in -2..=glow_y1 {
+            for gx in -2_i32..=2 {
+                let d2 = (gx * gx + gy * gy) as f32;
+                let glow = (1.0 / (1.0 + d2 * 0.75)) * pulse * enter;
+                fb.blend_add(
+                    tx + gx,
+                    ty + gy,
+                    ((35.0 + 55.0 * boost) * glow) as i32,
+                    ((145.0 + 45.0 * boost) * glow) as i32,
+                    (205.0 * glow) as i32,
+                );
             }
         }
     }
