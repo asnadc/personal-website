@@ -1,0 +1,7 @@
+[target.wasm32v1-none]
+rustflags = [
+  "-C", "target-feature=+nontrapping-fptoint",
+  "-C", "link-arg=--stack-first",
+  "-C", "link-arg=-zstack-size=16384",
+  "-C", "link-arg=--gc-sections",
+]

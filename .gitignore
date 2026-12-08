@@ -1,4 +1,4 @@
-# Build artifacts (C99 -> WebAssembly)
+# Build artifacts (WebAssembly, C, Rust)
 *.wasm
 *.wat
 *.o
@@ -6,6 +6,8 @@
 *.map
 *.tmp.*
 *.opt.*
+*.lock
+/target/
 
 # Clang / LSP cache
 .cache/

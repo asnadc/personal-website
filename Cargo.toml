@@ -1,0 +1,30 @@
+[package]
+name = "asnadc_demo"
+version = "2.0.0-alpha.1"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_abi = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "warn"
+indexing_slicing = "warn"
