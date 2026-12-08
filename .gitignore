@@ -1,15 +1,10 @@
-# Build artifacts (C99 -> WebAssembly)
+# Build artifacts (Rust -> WebAssembly)
+/target/
 *.wasm
 *.wat
-*.o
-*.bc
 *.map
 *.tmp.*
 *.opt.*
-
-# Clang / LSP cache
-.cache/
-compile_commands.json
 
 # Editors & OS junk
 *~

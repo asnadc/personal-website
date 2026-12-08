@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SRC_C="${SRC_C:-demo.c}"
+TARGET="${TARGET:-wasm32v1-none}"
+CRATE_NAME="${CRATE_NAME:-asnadc_demo}"
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+CARGO_WASM="${TARGET_DIR}/${TARGET}/release/${CRATE_NAME}.wasm"
 OUT_WASM="${OUT_WASM:-demo.wasm}"
 TEMPLATE_HTML="${TEMPLATE_HTML:-template.html}"
 OUT_HTML="${OUT_HTML:-index.html}"
@@ -12,26 +15,10 @@ TMP_B64="$(mktemp "${TMPDIR:-/tmp}/wasm.b64.XXXXXX")"
 TMP_HTML="$(mktemp "${OUT_HTML}.tmp.XXXXXX")"
 trap 'rm -f "$TMP_WASM" "$TMP_OPT" "$TMP_B64" "$TMP_HTML"' EXIT
 
-# Use --lto-O2 so LLVM honors -Oz minsize attributes instead of inlining the
-# whole render pipeline into a single oversized Wasm function.
-# Enable non-trapping float-to-int (trunc_sat) to avoid 32-byte MVP trap guards
-# on every float-to-int cast, and place a bounded 16 KB stack before static data.
-clang --target=wasm32 -mcpu=mvp -mnontrapping-fptoint -std=c99 -Oz -flto \
-  -ffreestanding -fno-builtin -nostdlib \
-  -ffunction-sections -fdata-sections \
-  -Wall -Wextra -Werror -Wpedantic \
-  -Wl,--no-entry \
-  -Wl,--stack-first \
-  -Wl,-z,stack-size=16384 \
-  -Wl,--export=get_fb \
-  -Wl,--export=resize \
-  -Wl,--export=on_ptr \
-  -Wl,--export=on_key \
-  -Wl,--export=tick \
-  -Wl,--gc-sections \
-  -Wl,--lto-O2 \
-  -Wl,--strip-all \
-  -o "$TMP_WASM" "$SRC_C"
+# Build freestanding no_std Rust engine to WebAssembly Core 1.0 (MVP +
+# nontrapping-fptoint, bounded 16 KB stack before static data, LTO + strip).
+cargo build --release --target "$TARGET"
+cp -f "$CARGO_WASM" "$TMP_WASM"
 
 if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --mvp-features --enable-nontrapping-float-to-int \
