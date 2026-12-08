@@ -117,6 +117,31 @@ impl Framebuffer {
         self.pixels.get_mut(start..end)
     }
 
+    /// Visit column `x` from `y_start..=y_end` (inclusive, clamped to bounds)
+    /// without indexing panics or `step_by` assertions.
+    #[inline]
+    pub fn for_each_col_px<F>(&mut self, x: i32, y_start: i32, y_end: i32, mut f: F)
+    where
+        F: FnMut(i32, &mut u32),
+    {
+        if x < 0 || x >= self.w {
+            return;
+        }
+        let y0 = y_start.max(0);
+        let y1 = y_end.min(self.h - 1);
+        if y0 > y1 {
+            return;
+        }
+        let stride = self.w as usize;
+        let mut idx = (y0 * self.w + x) as usize;
+        for y in y0..=y1 {
+            if let Some(px) = self.pixels.get_mut(idx) {
+                f(y, px);
+            }
+            idx += stride;
+        }
+    }
+
     #[inline]
     pub fn put_px(&mut self, x: i32, y: i32, r: i32, g: i32, b: i32) {
         if x < 0 || x >= self.w || y < 0 || y >= self.h {

@@ -3,6 +3,7 @@
 pub mod color;
 pub mod fb;
 pub mod input;
+pub mod layers;
 pub mod math;
 pub mod scene;
 

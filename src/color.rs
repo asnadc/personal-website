@@ -9,6 +9,32 @@ pub const BAYER: [[i8; 4]; 4] = [
     [7, -1, 5, -3],
 ];
 
+/// Return the 4-element Bayer dithering row for scanline `y` without indexing.
+#[inline]
+pub const fn bayer_row(y: i32) -> [i8; 4] {
+    match y & 3 {
+        0 => [-8, 0, -6, 2],
+        1 => [4, -4, 6, -2],
+        2 => [-5, 3, -7, 1],
+        _ => [7, -1, 5, -3],
+    }
+}
+
+/// Unpacked signed RGB triplet used by lighting and shading passes.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rgb {
+    pub r: i32,
+    pub g: i32,
+    pub b: i32,
+}
+
+impl Rgb {
+    #[inline]
+    pub const fn new(r: i32, g: i32, b: i32) -> Self {
+        Self { r, g, b }
+    }
+}
+
 /// Packed 32-bit little-endian ABGR pixel (`0xFFBBGGRR`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(transparent)]
@@ -100,6 +126,8 @@ mod tests {
         assert_eq!(apply_scan(255, 7), (255 * 7) >> 3);
         assert_eq!(scan_factor(0), 8);
         assert_eq!(scan_factor(1), 7);
+        assert_eq!(Some(bayer_row(0)), BAYER.first().copied());
+        assert_eq!(Some(bayer_row(5)), BAYER.get(1).copied());
     }
 
     #[test]
