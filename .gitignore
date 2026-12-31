@@ -1,11 +1,9 @@
-# Build artifacts (C++26 -> WebAssembly)
-/build/
-*.o
+# Build artifacts (Zig & WebAssembly)
+.zig-cache/
+zig-out/
 *.wasm
 *.wat
 *.map
-*.tmp.*
-*.opt.*
 
 # Editors & OS junk
 *~
