@@ -2,12 +2,11 @@
 User-agent: *
 Allow: /
 
-# Prevent indexing of local source/build files if uploaded by mistake
+# Prevent indexing of local source/build/test files if uploaded by mistake
 Disallow: /template.html
-Disallow: /.cargo/
 Disallow: /src/
-Disallow: /Cargo.toml
-Disallow: /Cargo.lock
-Disallow: /*.rs$
+Disallow: /tests/
+Disallow: /*.hpp$
+Disallow: /*.cpp$
 Disallow: /*.sh$
 Disallow: /*.wasm$

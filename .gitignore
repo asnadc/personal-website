@@ -1,5 +1,6 @@
-# Build artifacts (Rust -> WebAssembly)
-/target/
+# Build artifacts (C++26 -> WebAssembly)
+/build/
+*.o
 *.wasm
 *.wat
 *.map
