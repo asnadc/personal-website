@@ -128,7 +128,7 @@ struct Abgr {
         return Abgr{px};
     }
 
-    [[nodiscard]] static constexpr Abgr from_rgb(Rgb c) noexcept {
+    [[nodiscard]] PW_ATTR_ALWAYS_INLINE static constexpr Abgr from_rgb(Rgb c) noexcept {
         return from_rgb(c.r, c.g, c.b);
     }
 
@@ -136,7 +136,7 @@ struct Abgr {
         return from_rgb(apply_scan(r, scan), apply_scan(g, scan), apply_scan(b, scan));
     }
 
-    [[nodiscard]] static constexpr Abgr from_scanned_rgb(Rgb c, int scan) noexcept {
+    [[nodiscard]] PW_ATTR_ALWAYS_INLINE static constexpr Abgr from_scanned_rgb(Rgb c, int scan) noexcept {
         return from_scanned_rgb(c.r, c.g, c.b, scan);
     }
 
@@ -147,7 +147,7 @@ struct Abgr {
         return from_rgb(r, g, b);
     }
 
-    [[nodiscard]] constexpr Abgr blend_add(Rgb add) const noexcept {
+    [[nodiscard]] PW_ATTR_ALWAYS_INLINE constexpr Abgr blend_add(Rgb add) const noexcept {
         return blend_add(add.r, add.g, add.b);
     }
 
@@ -164,7 +164,7 @@ struct Abgr {
         return from_rgb(r, g, b);
     }
 
-    [[nodiscard]] constexpr Abgr blend_alpha(Rgb src, float a) const noexcept {
+    [[nodiscard]] PW_ATTR_ALWAYS_INLINE constexpr Abgr blend_alpha(Rgb src, float a) const noexcept {
         return blend_alpha(src.r, src.g, src.b, a);
     }
 

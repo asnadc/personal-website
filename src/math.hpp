@@ -73,17 +73,22 @@ namespace pw {
     return u * u * (3.0f - 2.0f * u);
 }
 
-// IEEE-754 half-exponent initial guess + 4 Newton-Raphson iterations.
-// Converges to the exact same f32 bit pattern as the 16-iteration C99 loop.
+// Compile-time: IEEE-754 half-exponent initial guess + 4 Newton-Raphson steps.
+// Runtime: native IEEE-754 f32.sqrt (1-byte opcode in WebAssembly Core 1.0 MVP),
+// bit-identical to the compile-time Newton-Raphson path.
 [[nodiscard]] constexpr float sqrt_f(float x) noexcept {
     if (x <= 0.0f || is_nan_f(x)) {
         return 0.0f;
     }
-    float g = bit_cast<float>((bit_cast<std::uint32_t>(x) >> 1u) + 0x1FC0'0000u);
-    g = 0.5f * (g + x / g);
-    g = 0.5f * (g + x / g);
-    g = 0.5f * (g + x / g);
-    return 0.5f * (g + x / g);
+    if consteval {
+        float g = bit_cast<float>((bit_cast<std::uint32_t>(x) >> 1u) + 0x1FC0'0000u);
+        g = 0.5f * (g + x / g);
+        g = 0.5f * (g + x / g);
+        g = 0.5f * (g + x / g);
+        return 0.5f * (g + x / g);
+    } else {
+        return __builtin_sqrtf(x);
+    }
 }
 
 // Fast parabolic sine approximation with range reduction to [-pi, pi].

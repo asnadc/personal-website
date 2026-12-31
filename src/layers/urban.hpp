@@ -196,50 +196,53 @@ inline void draw_contact_ao(
 }
 
 // Taperable 2-face 3D prism with 4 building-local facade styles.
-inline void draw_prism(
-    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p, const PrismDesc& d
+inline void draw_prism_impl(
+    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p,
+    int cx, int base_y, int raw_bot_hw, int raw_top_hw, int height,
+    int side, float fog, std::uint32_t seed, FacadeStyle facade,
+    int num_floors, int roof_slant
 ) noexcept {
-    if (d.height < 2) {
+    if (height < 2) {
         return;
     }
-    const int bot_hw = max_i(d.bot_hw, 1);
-    const int top_hw = max_i(d.top_hw, 1);
+    const int bot_hw = max_i(raw_bot_hw, 1);
+    const int top_hw = max_i(raw_top_hw, 1);
     const int max_hw = max_i(bot_hw, top_hw);
-    const int y0 = d.base_y - d.height;
-    if (d.cx + max_hw < 0 || d.cx - max_hw >= fb.width() || d.base_y < 0 || y0 >= fb.height()) {
+    const int y0 = base_y - height;
+    if (cx + max_hw < 0 || cx - max_hw >= fb.width() || base_y < 0 || y0 >= fb.height()) {
         return;
     }
 
     const ColorF fog_c = c.fog.to_f();
-    const Rgb f_col = lerp_color(fog_c, p.front.to_f(), d.fog).to_rgb();
-    const Rgb s_col = lerp_color(fog_c, p.side.to_f(), d.fog).to_rgb();
-    const Rgb r_col = lerp_color(fog_c, p.roof.to_f(), d.fog).to_rgb();
-    const bool use_alt = ((d.seed >> 9u) & 3u) == 0u;
-    const Rgb w_col = lerp_color(fog_c, (use_alt ? p.alt : p.win).to_f(), d.fog).to_rgb();
-    const Rgb sn_col = lerp_color(fog_c, {188.0f, 224.0f, 244.0f}, d.fog).to_rgb();
+    const Rgb f_col = lerp_color(fog_c, p.front.to_f(), fog).to_rgb();
+    const Rgb s_col = lerp_color(fog_c, p.side.to_f(), fog).to_rgb();
+    const Rgb r_col = lerp_color(fog_c, p.roof.to_f(), fog).to_rgb();
+    const bool use_alt = ((seed >> 9u) & 3u) == 0u;
+    const Rgb w_col = lerp_color(fog_c, (use_alt ? p.alt : p.win).to_f(), fog).to_rgb();
+    const Rgb sn_col = lerp_color(fog_c, {188.0f, 224.0f, 244.0f}, fog).to_rgb();
 
-    const int slant_h = (d.roof_slant != 0 && d.height >= 8 && top_hw >= 3)
-        ? min_i(d.height / 5, 6)
+    const int slant_h = (roof_slant != 0 && height >= 8 && top_hw >= 3)
+        ? min_i(height / 5, 6)
         : 0;
 
     const bool has_side_band =
-        (d.height >= 18) && (max_hw >= 5) && (((d.seed >> 13u) & 3u) == 0u);
-    const int sb_y0 = slant_h + d.height / 6;
-    const int sb_y1 = (d.height * 5) / 6;
+        (height >= 18) && (max_hw >= 5) && (((seed >> 13u) & 3u) == 0u);
+    const int sb_y0 = slant_h + height / 6;
+    const int sb_y1 = (height * 5) / 6;
 
     const int y_start = max_i(y0, 0);
-    const int y_end = min_i(d.base_y, fb.height() - 1);
+    const int y_end = min_i(base_y, fb.height() - 1);
 
     for (int y = y_start; y <= y_end; ++y) {
         const int dy = y - y0;
-        const int hw = max_i(top_hw + ((bot_hw - top_hw) * dy) / d.height, 1);
+        const int hw = max_i(top_hw + ((bot_hw - top_hw) * dy) / height, 1);
 
-        int x0 = d.cx - hw;
-        int x1 = d.cx + hw;
+        int x0 = cx - hw;
+        int x1 = cx + hw;
 
         if (slant_h > 0 && dy < slant_h) {
             const int trim = ((slant_h - dy) * hw) / (slant_h + 1);
-            if (d.roof_slant > 0) {
+            if (roof_slant > 0) {
                 x0 += trim;
             } else {
                 x1 -= trim;
@@ -259,9 +262,9 @@ inline void draw_prism(
         if (side_w < 1 && cur_w >= 4) {
             side_w = 1;
         }
-        const int split_x = (d.side < 0) ? (x1 - side_w) : (x0 + side_w);
+        const int split_x = (side < 0) ? (x1 - side_w) : (x0 + side_w);
 
-        if (d.side < 0) {
+        if (side < 0) {
             fb.draw_hline(x0, split_x, y, f_col);
             if (split_x < x1) {
                 fb.draw_hline(split_x + 1, x1, y, s_col);
@@ -274,7 +277,7 @@ inline void draw_prism(
         }
 
         if (slant_h > 0 && dy < slant_h) {
-            const int ex = (d.roof_slant > 0) ? x0 : x1;
+            const int ex = (roof_slant > 0) ? x0 : x1;
             fb.put_px(ex, y, p.snow_cap ? sn_col : r_col);
         }
 
@@ -283,16 +286,16 @@ inline void draw_prism(
         }
 
         if (has_side_band && side_w >= 2 && dy >= sb_y0 && dy <= sb_y1) {
-            const int bx = (d.side < 0) ? (split_x + 1 + side_w / 2) : (split_x - 1 - side_w / 2);
+            const int bx = (side < 0) ? (split_x + 1 + side_w / 2) : (split_x - 1 - side_w / 2);
             fb.put_px(bx, y, w_col);
         }
 
-        if (d.facade == FacadeStyle::VerticalFins
+        if (facade == FacadeStyle::VerticalFins
             && cur_w >= 5
             && dy >= slant_h + 2
-            && dy <= d.height - 2) {
-            const int fx0 = (d.side < 0) ? (x0 + 1) : (split_x + 1);
-            const int fx1 = (d.side < 0) ? (split_x - 1) : (x1 - 1);
+            && dy <= height - 2) {
+            const int fx0 = (side < 0) ? (x0 + 1) : (split_x + 1);
+            const int fx1 = (side < 0) ? (split_x - 1) : (x1 - 1);
             const int fw = fx1 - fx0;
             if (fw >= 2) {
                 fb.put_px(fx0 + fw / 2, y, w_col);
@@ -305,44 +308,44 @@ inline void draw_prism(
     }
 
     // Building-local horizontal floor details (locked to facade).
-    if (d.facade != FacadeStyle::VerticalFins && d.num_floors > 1 && d.height >= 8 && max_hw >= 2) {
-        const int end_f = (d.facade == FacadeStyle::UpperGallery) ? 2 : d.num_floors;
+    if (facade != FacadeStyle::VerticalFins && num_floors > 1 && height >= 8 && max_hw >= 2) {
+        const int end_f = (facade == FacadeStyle::UpperGallery) ? 2 : num_floors;
 
         for (int f = 1; f < end_f; ++f) {
-            const std::uint32_t fh = hash_u32(d.seed ^ static_cast<std::uint32_t>(f * 31));
-            if (d.facade != FacadeStyle::UpperGallery && (fh & 3u) == 0u) {
+            const std::uint32_t fh = hash_u32(seed ^ static_cast<std::uint32_t>(f * 31));
+            if (facade != FacadeStyle::UpperGallery && (fh & 3u) == 0u) {
                 continue;
             }
 
-            const int wy = y0 + (f * d.height) / d.num_floors;
-            if (wy <= y0 + slant_h + 1 || wy >= d.base_y - 1) {
+            const int wy = y0 + (f * height) / num_floors;
+            if (wy <= y0 + slant_h + 1 || wy >= base_y - 1) {
                 continue;
             }
 
             const int dy = wy - y0;
-            const int hw = top_hw + ((bot_hw - top_hw) * dy) / d.height;
+            const int hw = top_hw + ((bot_hw - top_hw) * dy) / height;
             if (hw < 2) {
                 continue;
             }
 
-            const int x0 = d.cx - hw;
-            const int x1 = d.cx + hw;
+            const int x0 = cx - hw;
+            const int x1 = cx + hw;
             int side_w = ((x1 - x0) * 2) / 9;
             if (side_w < 1 && (x1 - x0) >= 4) {
                 side_w = 1;
             }
-            const int split_x = (d.side < 0) ? (x1 - side_w) : (x0 + side_w);
+            const int split_x = (side < 0) ? (x1 - side_w) : (x0 + side_w);
 
-            const int fx0 = (d.side < 0) ? (x0 + 2) : (split_x + 2);
-            const int fx1 = (d.side < 0) ? (split_x - 2) : (x1 - 2);
+            const int fx0 = (side < 0) ? (x0 + 2) : (split_x + 2);
+            const int fx1 = (side < 0) ? (split_x - 2) : (x1 - 2);
             const int fw = fx1 - fx0 + 1;
             if (fw < 2) {
                 continue;
             }
 
-            if (d.facade == FacadeStyle::Ribbon || d.facade == FacadeStyle::UpperGallery) {
+            if (facade == FacadeStyle::Ribbon || facade == FacadeStyle::UpperGallery) {
                 fb.draw_hline(fx0, fx1, wy, w_col);
-                if (fw >= 7 && d.facade == FacadeStyle::Ribbon) {
+                if (fw >= 7 && facade == FacadeStyle::Ribbon) {
                     fb.put_px(fx0 + fw / 2, wy, f_col);
                 }
             } else {
@@ -360,24 +363,34 @@ inline void draw_prism(
     }
 }
 
-inline void draw_dome(
-    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p, const DomeDesc& d
+PW_ALWAYS_INLINE void draw_prism(
+    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p, const PrismDesc& d
 ) noexcept {
-    if (d.rx < 2 || d.ry < 2) {
+    draw_prism_impl(
+        c, fb, p, d.cx, d.base_y, d.bot_hw, d.top_hw, d.height,
+        d.side, d.fog, d.seed, d.facade, d.num_floors, d.roof_slant
+    );
+}
+
+inline void draw_dome_impl(
+    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p,
+    int cx, int base_y, int rx, int ry, int side, float fog
+) noexcept {
+    if (rx < 2 || ry < 2) {
         return;
     }
-    if (d.cx + d.rx < 0 || d.cx - d.rx >= fb.width()
-        || d.base_y < 0 || d.base_y - d.ry >= fb.height()) {
+    if (cx + rx < 0 || cx - rx >= fb.width()
+        || base_y < 0 || base_y - ry >= fb.height()) {
         return;
     }
 
-    const float inv_rx2 = 1.0f / static_cast<float>(d.rx * d.rx);
-    const float inv_ry2 = 1.0f / static_cast<float>(d.ry * d.ry);
+    const float inv_rx2 = 1.0f / static_cast<float>(rx * rx);
+    const float inv_ry2 = 1.0f / static_cast<float>(ry * ry);
 
-    const int dy_min = (d.base_y >= fb.height()) ? (d.base_y - (fb.height() - 1)) : 0;
-    const int dy_max = min_i(d.ry, d.base_y);
-    const int dx_min = max_i(-d.rx, -d.cx);
-    const int dx_max = min_i(d.rx, fb.width() - 1 - d.cx);
+    const int dy_min = (base_y >= fb.height()) ? (base_y - (fb.height() - 1)) : 0;
+    const int dy_max = min_i(ry, base_y);
+    const int dx_min = max_i(-rx, -cx);
+    const int dx_max = min_i(rx, fb.width() - 1 - cx);
 
     const ColorF fog_c = c.fog.to_f();
     const ColorF pf = p.front.to_f();
@@ -385,8 +398,8 @@ inline void draw_dome(
     const ColorF pw_c = p.win.to_f();
 
     for (int dy = dy_min; dy <= dy_max; ++dy) {
-        const int y = d.base_y - dy;
-        const float ny = static_cast<float>(dy) / static_cast<float>(d.ry);
+        const int y = base_y - dy;
+        const float ny = static_cast<float>(dy) / static_cast<float>(ry);
         const float dy2 = static_cast<float>(dy * dy) * inv_ry2;
 
         for (int dx = dx_min; dx <= dx_max; ++dx) {
@@ -395,113 +408,133 @@ inline void draw_dome(
                 continue;
             }
 
-            const float nx = static_cast<float>(dx) / static_cast<float>(d.rx);
-            float lit = (d.side < 0) ? (nx * 0.45f + 0.50f) : (-nx * 0.45f + 0.50f);
+            const float nx = static_cast<float>(dx) / static_cast<float>(rx);
+            float lit = (side < 0) ? (nx * 0.45f + 0.50f) : (-nx * 0.45f + 0.50f);
             lit = clamp_f(lit + ny * 0.35f, 0.0f, 1.0f);
 
             ColorF base = lerp_color(pf, pr, lit * 0.72f);
-            if (dy == 1 || (d.ry >= 7 && dy == d.ry / 2 && (dx & 1) == 0)) {
+            if (dy == 1 || (ry >= 7 && dy == ry / 2 && (dx & 1) == 0)) {
                 base = lerp_color(base, pw_c, 0.55f);
             } else if (p.snow_cap && ny > 0.72f) {
                 base = lerp_color(base, {188.0f, 224.0f, 244.0f}, 0.65f);
             }
 
-            fb.put_px(d.cx + dx, y, lerp_color(fog_c, base, d.fog).to_rgb());
+            fb.put_px(cx + dx, y, lerp_color(fog_c, base, fog).to_rgb());
         }
     }
 }
 
-inline void draw_skybridge(
-    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p, SkybridgeDesc d
+PW_ALWAYS_INLINE void draw_dome(
+    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p, const DomeDesc& d
 ) noexcept {
-    if (d.x_a > d.x_b) {
-        const int tmp = d.x_a;
-        d.x_a = d.x_b;
-        d.x_b = tmp;
+    draw_dome_impl(c, fb, p, d.cx, d.base_y, d.rx, d.ry, d.side, d.fog);
+}
+
+inline void draw_skybridge_impl(
+    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p,
+    int x_a, int x_b, int y_mid, int height, float fog
+) noexcept {
+    if (x_a > x_b) {
+        const int tmp = x_a;
+        x_a = x_b;
+        x_b = tmp;
     }
-    const int span = d.x_b - d.x_a;
-    if (span < 4 || d.height < 2) {
+    const int span = x_b - x_a;
+    if (span < 4 || height < 2) {
         return;
     }
-    if (d.x_b < 0 || d.x_a >= fb.width()) {
+    if (x_b < 0 || x_a >= fb.width()) {
         return;
     }
 
-    const int y_top = d.y_mid - d.height / 2;
-    const int y_bot = y_top + d.height - 1;
+    const int y_top = y_mid - height / 2;
+    const int y_bot = y_top + height - 1;
     if (y_bot < 0 || y_top >= fb.height()) {
         return;
     }
 
     const ColorF fog_c = c.fog.to_f();
     const Rgb top_c = lerp_color(
-        fog_c, p.snow_cap ? ColorF{185.0f, 222.0f, 242.0f} : p.roof.to_f(), d.fog
+        fog_c, p.snow_cap ? ColorF{185.0f, 222.0f, 242.0f} : p.roof.to_f(), fog
     ).to_rgb();
-    const Rgb hull_c = lerp_color(fog_c, p.front.to_f() * 0.85f, d.fog).to_rgb();
+    const Rgb hull_c = lerp_color(fog_c, p.front.to_f() * 0.85f, fog).to_rgb();
     const Rgb gls_c = lerp_color(
-        fog_c, lerp_color(p.side.to_f(), p.win.to_f(), 0.78f), d.fog
+        fog_c, lerp_color(p.side.to_f(), p.win.to_f(), 0.78f), fog
     ).to_rgb();
 
-    fb.draw_hline(d.x_a, d.x_b, y_top, top_c);
+    fb.draw_hline(x_a, x_b, y_top, top_c);
     if (y_bot > y_top) {
-        fb.draw_hline(d.x_a, d.x_b, y_bot, hull_c);
+        fb.draw_hline(x_a, x_b, y_bot, hull_c);
     }
 
     const int rib_count = (span >= 20) ? 5 : ((span >= 10) ? 3 : 2);
     for (int y = y_top + 1; y < y_bot; ++y) {
-        fb.draw_hline(d.x_a, d.x_b, y, gls_c);
+        fb.draw_hline(x_a, x_b, y, gls_c);
         for (int r = 1; r < rib_count; ++r) {
-            const int rx = d.x_a + (r * span) / rib_count;
+            const int rx = x_a + (r * span) / rib_count;
             fb.put_px(rx, y, hull_c);
         }
     }
 
     if (y_bot + 1 < fb.height()) {
-        const int sx0 = max_i(d.x_a, 0);
-        const int sx1 = min_i(d.x_b, fb.width() - 1);
-        const float sa = 0.22f * d.fog;
+        const int sx0 = max_i(x_a, 0);
+        const int sx1 = min_i(x_b, fb.width() - 1);
+        const float sa = 0.22f * fog;
         for (int x = sx0; x <= sx1; ++x) {
             fb.blend_alpha(x, y_bot + 1, 0, 4, 12, sa);
         }
     }
 }
 
-inline void draw_crown(
-    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p, const CrownDesc& d
+PW_ALWAYS_INLINE void draw_skybridge(
+    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p, const SkybridgeDesc& d
 ) noexcept {
-    if (d.spire_h < 2) {
+    draw_skybridge_impl(c, fb, p, d.x_a, d.x_b, d.y_mid, d.height, d.fog);
+}
+
+inline void draw_crown_impl(
+    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p,
+    int cx, int top_y, int hw, int spire_h, float fog, std::uint32_t seed
+) noexcept {
+    if (spire_h < 2) {
         return;
     }
-    const Rgb m = lerp_color(c.fog.to_f(), p.roof.to_f() * 0.85f, d.fog).to_rgb();
-    const Rgb alt_glow = (p.alt.to_f() * 0.55f * d.fog).to_rgb();
+    const Rgb m = lerp_color(c.fog.to_f(), p.roof.to_f() * 0.85f, fog).to_rgb();
+    const Rgb alt_glow = (p.alt.to_f() * 0.55f * fog).to_rgb();
 
-    const std::uint32_t kind = (d.seed >> 11u) & 3u;
-    if (kind == 0u && d.hw >= 3) {
-        const int span = d.hw / 2;
+    const std::uint32_t kind = (seed >> 11u) & 3u;
+    if (kind == 0u && hw >= 3) {
+        const int span = hw / 2;
         for (int k = 0; k < 2; ++k) {
-            const int sx = d.cx + (k == 0 ? -span : span);
-            const int sh = (k == 1) ? max_i((d.spire_h * 3) / 4, 2) : max_i(d.spire_h, 2);
+            const int sx = cx + (k == 0 ? -span : span);
+            const int sh = (k == 1) ? max_i((spire_h * 3) / 4, 2) : max_i(spire_h, 2);
             for (int my = 1; my <= sh; ++my) {
-                fb.put_px(sx, d.top_y - my, m);
+                fb.put_px(sx, top_y - my, m);
             }
-            fb.blend_add(sx, d.top_y - sh - 1, alt_glow);
+            fb.blend_add(sx, top_y - sh - 1, alt_glow);
         }
-    } else if (kind == 1u && d.hw >= 3) {
-        const int dw = (d.hw > 6) ? 5 : (d.hw - 1);
-        fb.draw_hline(d.cx - dw, d.cx + dw, d.top_y - 1, m);
-        const Rgb win_glow = (p.win.to_f() * 0.50f * d.fog).to_rgb();
-        fb.blend_add(d.cx - dw, d.top_y - 2, win_glow);
-        fb.blend_add(d.cx + dw, d.top_y - 2, win_glow);
+    } else if (kind == 1u && hw >= 3) {
+        const int dw = (hw > 6) ? 5 : (hw - 1);
+        fb.draw_hline(cx - dw, cx + dw, top_y - 1, m);
+        const Rgb win_glow = (p.win.to_f() * 0.50f * fog).to_rgb();
+        fb.blend_add(cx - dw, top_y - 2, win_glow);
+        fb.blend_add(cx + dw, top_y - 2, win_glow);
     } else {
-        for (int my = 1; my <= d.spire_h; ++my) {
-            fb.put_px(d.cx, d.top_y - my, m);
+        for (int my = 1; my <= spire_h; ++my) {
+            fb.put_px(cx, top_y - my, m);
         }
-        if (d.spire_h >= 5) {
-            const int cy = d.top_y - (d.spire_h * 2) / 3;
-            fb.draw_hline(d.cx - 1, d.cx + 1, cy, m);
+        if (spire_h >= 5) {
+            const int cy = top_y - (spire_h * 2) / 3;
+            fb.draw_hline(cx - 1, cx + 1, cy, m);
         }
-        fb.blend_add(d.cx, d.top_y - d.spire_h - 1, alt_glow);
+        fb.blend_add(cx, top_y - spire_h - 1, alt_glow);
     }
+}
+
+PW_ALWAYS_INLINE void draw_crown(
+    const FrameCtx& c, Framebuffer& fb, const ArchPalette& p, const CrownDesc& d
+) noexcept {
+    draw_crown_impl(c, fb, p, d.cx, d.top_y, d.hw, d.spire_h, d.fog, d.seed);
 }
 
 inline void draw_kitbash_building(

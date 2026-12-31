@@ -135,7 +135,7 @@ public:
         (*this)[y, x] = Abgr::from_scanned_rgb(r, g, b, scan_factor(y)).value;
     }
 
-    constexpr void put_px(int x, int y, Rgb col) noexcept {
+    PW_ATTR_ALWAYS_INLINE constexpr void put_px(int x, int y, Rgb col) noexcept {
         put_px(x, y, col.r, col.g, col.b);
     }
 
@@ -147,7 +147,7 @@ public:
         slot = Abgr{slot}.blend_add(ar, ag, ab).value;
     }
 
-    constexpr void blend_add(int x, int y, Rgb add) noexcept {
+    PW_ATTR_ALWAYS_INLINE constexpr void blend_add(int x, int y, Rgb add) noexcept {
         blend_add(x, y, add.r, add.g, add.b);
     }
 
@@ -159,7 +159,7 @@ public:
         slot = Abgr{slot}.blend_alpha(sr, sg, sb, a).value;
     }
 
-    constexpr void blend_alpha(int x, int y, Rgb src, float a) noexcept {
+    PW_ATTR_ALWAYS_INLINE constexpr void blend_alpha(int x, int y, Rgb src, float a) noexcept {
         blend_alpha(x, y, src.r, src.g, src.b, a);
     }
 
@@ -184,12 +184,12 @@ public:
         }
     }
 
-    constexpr void draw_hline(int x0, int x1, int y, Rgb col) noexcept {
+    PW_ATTR_ALWAYS_INLINE constexpr void draw_hline(int x0, int x1, int y, Rgb col) noexcept {
         draw_hline(x0, x1, y, col.r, col.g, col.b);
     }
 
 private:
-    std::uint32_t* pixels_;
+    std::uint32_t* const pixels_;
     int w_ = BASE_W;
     int h_ = BASE_H;
     bool ready_ = false;

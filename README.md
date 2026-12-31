@@ -1,10 +1,10 @@
 # asnadc.com
 
-**Single-file personal landing page and procedural Amiga-inspired demoscene engine**, written in freestanding `#![no_std]` Rust, compiled to WebAssembly with zero dependencies, and live at **[asnadc.com](https://asnadc.com)**.
+**Single-file personal landing page and procedural Amiga-inspired demoscene engine**, written in freestanding **C++26**, compiled directly to WebAssembly Core 1.0 with zero dependencies, and live at **[asnadc.com](https://asnadc.com)**.
 
 ## Concept
 
-This project rejects bloated frontend toolchains and runtime dependencies in favor of low-level software rendering and raw web standards. The entire visual engine, viewport sizing, frame pacing, and input physics are written in zero-dependency `#![no_std]` Rust (Edition 2024), compiled directly to WebAssembly Core 1.0 without `wasm-bindgen` or external crates, and inlined into a single self-contained `index.html` designed for plain static hosting.
+This project rejects bloated frontend toolchains and runtime dependencies in favor of low-level software rendering and raw web standards. The entire visual engine, viewport sizing, frame pacing, and input physics are written in zero-dependency freestanding **C++26** (`-ffreestanding -fno-exceptions -fno-rtti -nostdlib`), compiled directly to WebAssembly Core 1.0 without Emscripten, WASI, or external libraries, and inlined into a single self-contained `index.html` designed for plain static hosting.
 
 ## Controls
 
@@ -17,11 +17,11 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ## Technical Stack
 
-* **Engine:** Freestanding `#![no_std]` Rust (Edition 2024, zero crates, zero `libm`, zero `wasm-bindgen`, panic-free release paths with zero `unreachable` traps or formatting strings in the compiled binary)
-* **Compilation Target:** WebAssembly Core 1.0 (`wasm32v1-none` with `+nontrapping-fptoint`), size-optimized with `opt-level = "z"`, fat LTO, single codegen unit, `panic = "abort"`, `--gc-sections`, `--strip-all`, a bounded 16 KB stack placed before static data (`--stack-first`, `-zstack-size=16384`), BSS-placed static framebuffer, compact `u8` `.rodata` palettes, and optional `wasm-opt` (`--mvp-features --enable-nontrapping-float-to-int --converge`) post-processing
+* **Engine:** Freestanding **C++26** (zero external libraries, zero STL/libc runtime in the Wasm binary, zero dynamic allocation) leveraging `constinit` valid-from-birth state, `constexpr` math with `if consteval` + native `f32.sqrt`, multidimensional `operator[y, x]` framebuffer indexing, zero-spill designated-initializer descriptors, C++26 Contracts (`P2900`), and C++26 deleted-with-reason APIs (`P2573R2`)
+* **Compilation Target:** WebAssembly Core 1.0 (`wasm32` `-mcpu=mvp -mnontrapping-fptoint`), size-optimized with Clang `-Oz -flto -fno-math-errno -fvisibility=hidden`, `--gc-sections`, `--lto-O2`, `--strip-all`, a bounded 16 KB stack placed before static data (`--stack-first`, `-z stack-size=16384`), `.bss`-placed static framebuffer and simulation state, compact `uint8_t` `.rodata` palettes, and optional `wasm-opt` (`--mvp-features --enable-nontrapping-float-to-int --converge`) post-processing
 * **Graphics:** Adaptive RGBA software framebuffer in static linear memory (`320×180` on widescreen 16:9+, dynamically matched to the viewport aspect ratio near a `57.6k`-pixel budget on narrower/portrait screens within a `65,536`-pixel static buffer), blitted zero-copy to an opaque Canvas 2D (`{ alpha: false }`, `image-rendering: pixelated`)
-* **Verification:** Host test suite (`cargo test`) covering math primitives, viewport resize/hysteresis, input physics, and bit-exact golden-frame hashes across all biomes and control states
-* **Packaging:** Portable Base64-inlined Wasm assembled, stream-injected, validated, and atomically written into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
+* **Verification:** Dual-compiler host test suite (`./test.sh`) running under GCC 16 (`-std=c++26 -freflection -fcontracts`, STL hardening `_GLIBCXX_ASSERTIONS`, Static Reflection `P2996` enum/field audits, Saturation Arithmetic `P4052R0` cross-checks, ASan + UBSan) and Clang 23 (`-std=c++26`, ASan + UBSan), verifying compile-time `static_assert` proofs, 21 layer-by-layer checkpoints, 12 bit-exact golden frames, and a 150-tick interactive simulation
+* **Packaging:** Portable Base64-inlined Wasm verified by an automated binary ABI audit, stream-injected, validated, and atomically written into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
 * **Assets:** URL-encoded inline SVG favicon and native system fonts
 * **External Dependencies:** None
 
@@ -29,27 +29,29 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ```text
 .
-├── Cargo.toml           # Crate manifest, release size profile, and lints
-├── Cargo.lock           # Reproducible build lockfile (zero external dependencies)
-├── .cargo/config.toml   # wasm32v1-none target features and linker flags
 ├── src/
-│   ├── lib.rs           # C-ABI Wasm exports, BSS engine state, and panic handler
-│   ├── math.rs          # Freestanding trigonometry, sqrt, hashing, and interpolation
-│   ├── color.rs         # ABGR packing, 4x4 Bayer dithering, scanlines, and blending
-│   ├── fb.rs            # Static framebuffer, portrait scaling, and clipping primitives
-│   ├── input.rs         # Frame pacing, pointer drag, and keyboard smoothing physics
-│   ├── scene.rs         # Biome cycle weights and immutable per-frame render context
+│   ├── config.hpp           # Freestanding constants, C++26 feature bridges, endianness static_asserts
+│   ├── math.hpp             # Constexpr trigonometry, if consteval sqrt_f, hashing, interpolation
+│   ├── color.hpp            # ABGR packing, single 4x4 Bayer table, scanlines, Rgb/ColorF value types
+│   ├── fb.hpp               # Decoupled .bss framebuffer, [y, x] indexing, portrait resize & clipping
+│   ├── input.hpp            # Frame pacing, finite-checked pointer drag, keyboard smoothing physics
+│   ├── scene.hpp            # Biome cycle weights and immutable constexpr FrameCtx
+│   ├── engine.hpp           # Engine & OwnedEngine wrappers (zero global state)
+│   ├── wasm_entry.cpp       # 5-export C-ABI Wasm entry point and freestanding memory primitives
 │   └── layers/
-│       ├── mod.rs       # 11-layer Painter's Algorithm pipeline and golden-frame tests
-│       ├── sky.rs       # Sky gradient, copperbars, stars, aurora, sun, and clouds
-│       ├── terrain.rs   # Parallax mountains and perspective street/ocean ground
-│       ├── urban.rs     # Multi-tier kitbashed urban blocks, domes, crowns, skybridges
-│       └── entities.rs  # Articulated bird flock, alpine snow, and hover-glider
-├── template.html        # Page markup, CSS, and minimal Wasm DOM bridge
-├── build.sh             # Builds wasm32v1-none -> demo.wasm and embeds into index.html
-├── index.html           # Self-contained build artifact
-├── robots.txt           # Crawler rules
-├── LICENSE              # MIT License
+│       ├── pipeline.hpp     # 11-layer Painter's Algorithm pipeline
+│       ├── sky.hpp          # Sky gradient, copperbars, stars, aurora, sun, and clouds
+│       ├── terrain.hpp      # Parallax mountains and perspective street/ocean ground
+│       ├── urban.hpp        # Multi-tier kitbashed urban blocks, domes, crowns, skybridges
+│       └── entities.hpp     # Articulated bird flock, alpine snow, and hover-glider
+├── tests/
+│   └── golden_tests.cpp     # Compile-time proofs, Reflection/Contracts checks, 21+12+150-tick bit-exact tests
+├── template.html            # Page markup, CSS, and minimal Wasm DOM bridge
+├── build.sh                 # Builds C++26 -> demo.wasm, audits ABI, and embeds into index.html
+├── test.sh                  # Runs GCC 16 + Clang 23 C++26 host & freestanding verification suites
+├── index.html               # Self-contained build artifact
+├── robots.txt               # Crawler rules
+├── LICENSE                  # MIT License
 └── README.md
 ```
 
@@ -57,17 +59,16 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ### Requirements
 
-* Rust `1.100+` with the `wasm32v1-none` target (`rustup target add wasm32v1-none`)
-* A Linux / Unix environment with `bash`, `base64`, and `awk`
+* `clang++` (Clang 23+ with `wasm32` backend) and `wasm-ld` (LLD) to build `demo.wasm`
+* `g++` (GCC 16+) recommended for full C++26 Static Reflection (`-freflection`) and Contracts (`-fcontracts`) host tests
+* A Linux / Unix environment with `bash`, `base64`, `awk`, and `python3` (for Wasm binary ABI audit)
 * Optional: `wasm-opt` (Binaryen) for additional WebAssembly size reduction
 
 ### Test & Build
 
 ```bash
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo clippy --target wasm32v1-none -- -D warnings
-chmod +x build.sh
+chmod +x test.sh build.sh
+./test.sh
 ./build.sh
 ```
 

@@ -47,6 +47,16 @@ using ::ptrdiff_t;
 #  define PW_DELETE_REASON(msg) = delete
 #endif
 
+// Force zero-spill expansion of designated-initializer forwarding wrappers so
+// structs are unpacked into Wasm registers instead of linear-memory stack frames.
+#if defined(__GNUC__) || defined(__clang__)
+#  define PW_ATTR_ALWAYS_INLINE [[gnu::always_inline]]
+#  define PW_ALWAYS_INLINE [[gnu::always_inline]] inline
+#else
+#  define PW_ATTR_ALWAYS_INLINE
+#  define PW_ALWAYS_INLINE inline
+#endif
+
 // Verify little-endian memory layout required by Canvas ImageData ABGR packing.
 #if defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 1
 static_assert(std::endian::native == std::endian::little,

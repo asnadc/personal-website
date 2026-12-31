@@ -12,6 +12,17 @@
 
 namespace pw {
 
+[[nodiscard]] inline int tick_engine(Framebuffer& fb, SimState& sim, float dt) noexcept {
+    if (!sim.advance(dt)) {
+        return 0;
+    }
+    const FrameCtx ctx = FrameCtx::make(
+        fb.width(), fb.height(), sim.elapsed, sim.journey_t, sim.steer, sim.throttle
+    );
+    layers::render_journey(ctx, fb);
+    return 1;
+}
+
 class Engine {
 public:
     constexpr explicit Engine(std::uint32_t* storage) noexcept
@@ -48,14 +59,7 @@ public:
     }
 
     [[nodiscard]] inline int tick(float dt) noexcept {
-        if (!sim_.advance(dt)) {
-            return 0;
-        }
-        const FrameCtx ctx = FrameCtx::make(
-            fb_.width(), fb_.height(), sim_.elapsed, sim_.journey_t, sim_.steer, sim_.throttle
-        );
-        layers::render_journey(ctx, fb_);
-        return 1;
+        return tick_engine(fb_, sim_, dt);
     }
 
 private:

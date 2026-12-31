@@ -74,25 +74,29 @@ inline void draw_shooting_stars(const FrameCtx& c, Framebuffer& fb, float vis) n
     }
 }
 
-inline void draw_cloud_puff(const FrameCtx& c, Framebuffer& fb, const CloudPuff& p) noexcept {
-    if (p.cx + p.rx < 0 || p.cx - p.rx >= c.w || p.cy + p.ry < 0 || p.cy - p.ry >= c.horizon) {
+inline void draw_cloud_puff_impl(
+    const FrameCtx& c, Framebuffer& fb,
+    int cx, int cy, int rx, int ry, float alpha,
+    int tr, int tg, int tb, int br, int bg, int bb
+) noexcept {
+    if (cx + rx < 0 || cx - rx >= c.w || cy + ry < 0 || cy - ry >= c.horizon) {
         return;
     }
 
-    const float inv_rx2 = 1.0f / static_cast<float>(p.rx * p.rx);
-    const float inv_ry2 = 1.0f / static_cast<float>(p.ry * p.ry);
+    const float inv_rx2 = 1.0f / static_cast<float>(rx * rx);
+    const float inv_ry2 = 1.0f / static_cast<float>(ry * ry);
 
-    const int dy_min = (p.cy - p.ry < 0) ? -p.cy : -p.ry;
-    const int dy_max = (p.cy + p.ry >= c.horizon - 2) ? (c.horizon - 3 - p.cy) : p.ry;
-    const int dx_min = (p.cx - p.rx < 0) ? -p.cx : -p.rx;
-    const int dx_max = (p.cx + p.rx >= c.w) ? (c.w - 1 - p.cx) : p.rx;
+    const int dy_min = (cy - ry < 0) ? -cy : -ry;
+    const int dy_max = (cy + ry >= c.horizon - 2) ? (c.horizon - 3 - cy) : ry;
+    const int dx_min = (cx - rx < 0) ? -cx : -rx;
+    const int dx_max = (cx + rx >= c.w) ? (c.w - 1 - cx) : rx;
 
-    const ColorF top_f = p.top.to_f();
-    const ColorF bot_f = p.bot.to_f();
+    const ColorF top_f{static_cast<float>(tr), static_cast<float>(tg), static_cast<float>(tb)};
+    const ColorF bot_f{static_cast<float>(br), static_cast<float>(bg), static_cast<float>(bb)};
 
     for (int dy = dy_min; dy <= dy_max; ++dy) {
-        const int y = p.cy + dy;
-        const float ny = static_cast<float>(dy + p.ry) / static_cast<float>(p.ry * 2 + 1);
+        const int y = cy + dy;
+        const float ny = static_cast<float>(dy + ry) / static_cast<float>(ry * 2 + 1);
         const float ny2 = ny * ny;
         const float dy2 = static_cast<float>(dy * dy) * inv_ry2;
 
@@ -104,10 +108,19 @@ inline void draw_cloud_puff(const FrameCtx& c, Framebuffer& fb, const CloudPuff&
             if (d2 >= 1.0f) {
                 continue;
             }
-            const float a = p.alpha * clamp_f((1.0f - d2) * 1.65f, 0.0f, 1.0f);
-            fb.blend_alpha(p.cx + dx, y, col, a);
+            const float a = alpha * clamp_f((1.0f - d2) * 1.65f, 0.0f, 1.0f);
+            fb.blend_alpha(cx + dx, y, col, a);
         }
     }
+}
+
+PW_ALWAYS_INLINE void draw_cloud_puff(
+    const FrameCtx& c, Framebuffer& fb, const CloudPuff& p
+) noexcept {
+    draw_cloud_puff_impl(
+        c, fb, p.cx, p.cy, p.rx, p.ry, p.alpha,
+        p.top.r, p.top.g, p.top.b, p.bot.r, p.bot.g, p.bot.b
+    );
 }
 
 } // namespace detail
