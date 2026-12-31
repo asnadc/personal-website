@@ -1,10 +1,23 @@
-//! Phase 1 bit-exact verification suite for core modules (config, math, color, fb, input, scene).
+//! Complete bit-exact verification & golden oracle test suite for v4.0.0
+//! (25+ comptime proofs + unit tests + 21 layer checkpoints + 12 golden frames
+//!  + 150-tick simulation + Zig 0.18 comptime reflection audits).
 
 const std = @import("std");
 const pw = @import("pw");
 
 inline fn fbits(x: f32) u32 {
     return @bitCast(x);
+}
+
+fn fnv1aFb(fb: *const pw.fb.Framebuffer) u64 {
+    var h: u64 = 14_695_981_039_346_656_037;
+    for (fb.pixels()) |v| {
+        inline for ([4]u5{ 0, 8, 16, 24 }) |shift| {
+            h ^= @as(u64, (v >> shift) & 0xFF);
+            h *%= 1_099_511_628_211;
+        }
+    }
+    return h;
 }
 
 /// Zig 0.17+/0.18 SoA reflection auditor: recursively verifies every f32 field is finite.
@@ -27,8 +40,24 @@ fn auditFiniteFloats(obj: anytype) !usize {
     return float_fields;
 }
 
+/// Zig 0.17+/0.18 SoA reflection helper for enum tag count.
+fn countEnumerators(comptime E: type) comptime_int {
+    const info = @typeInfo(E).@"enum";
+    if (@hasField(@TypeOf(info), "field_names")) {
+        return info.field_names.len;
+    } else if (@hasField(@TypeOf(info), "tag_names")) {
+        return info.tag_names.len;
+    } else {
+        return std.enums.values(E).len;
+    }
+}
+
+fn expectFbHash(fb: *const pw.fb.Framebuffer, expected: u64) !void {
+    try std.testing.expectEqual(expected, fnv1aFb(fb));
+}
+
 // ============================================================================
-// 1. Compile-time proofs (zero runtime cost — mirror of v3.0.0 static_asserts)
+// 1. Compile-time proofs (zero runtime cost)
 // ============================================================================
 comptime {
     std.debug.assert(fbits(pw.math.fastSin(0.0)) == 0x0000_0000);
@@ -62,10 +91,17 @@ comptime {
     std.debug.assert(fbits(valley.curve_drift) == 0x3FED_0123);
     std.debug.assert(fbits(valley.sun_x) == 0x4362_BDF5);
     std.debug.assert(valley.fog.eql(.{ .r = 8, .g = 46, .b = 76 }));
+
+    // Pipeline & domain enum comptime invariants
+    std.debug.assert(pw.layers.journey_layers.len == 11);
+    std.debug.assert(countEnumerators(pw.layers.urban.BiomeKind) == 3);
+    std.debug.assert(countEnumerators(pw.layers.urban.DistrictZone) == 3);
+    std.debug.assert(countEnumerators(pw.layers.urban.Archetype) == 5);
+    std.debug.assert(countEnumerators(pw.layers.urban.FacadeStyle) == 4);
 }
 
 // ============================================================================
-// 2. Runtime unit tests (math, color, framebuffer, input, scene)
+// 2. Unit tests: math, color, framebuffer, input, scene
 // ============================================================================
 
 test "math and color bit-exact primitives" {
@@ -99,7 +135,6 @@ test "math and color bit-exact primitives" {
     try std.testing.expect(base.blendAdd(200, 100, -80).eql(pw.color.Abgr.fromRgb(255, 255, 0)));
     try std.testing.expect(base.blendAlpha(200, 100, 150, 0.5).eql(pw.color.Abgr.fromRgb(150, 150, 100)));
 
-    // Cross-check clamp255 against std.math.clamp & comptime bayer_half formula.
     const sat_vals = [_]i32{ -1000, -1, 0, 1, 127, 255, 256, 10_000 };
     for (sat_vals) |v| {
         const expected: u8 = @intCast(std.math.clamp(v, 0, 255));
@@ -123,7 +158,6 @@ test "framebuffer resize, hysteresis, clipping, and blending" {
         .{ .vw = 200, .vh = 1000, .exp_w = 84, .exp_h = 420 },
         .{ .vw = 1, .vh = 1, .exp_w = 240, .exp_h = 240 },
         .{ .vw = 0, .vh = -5, .exp_w = 240, .exp_h = 240 },
-        // Regression: extreme aspect ratios must never trigger float-cast-overflow
         .{ .vw = 1, .vh = std.math.maxInt(i32), .exp_w = 64, .exp_h = 420 },
         .{ .vw = std.math.maxInt(i32), .vh = 1, .exp_w = 320, .exp_h = 180 },
     };
@@ -138,7 +172,6 @@ test "framebuffer resize, hysteresis, clipping, and blending" {
         try std.testing.expectEqual(tc.exp_h, f.height());
     }
 
-    // Hysteresis check
     {
         var f = pw.fb.Framebuffer.init(&storage.pixels);
         const r1 = f.resize(390, 844);
@@ -149,7 +182,6 @@ test "framebuffer resize, hysteresis, clipping, and blending" {
         try std.testing.expect(r3.changed and f.width() == 192 and f.height() == 296);
     }
 
-    // Clipping, scanlines, hline, blendAdd, blendAlpha
     {
         var f = pw.fb.Framebuffer.init(&storage.pixels);
         f.clear();
@@ -177,7 +209,6 @@ test "framebuffer resize, hysteresis, clipping, and blending" {
 }
 
 test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracles" {
-    // 150-tick bit-exact simulation state oracle
     {
         var sim: pw.input.SimState = .{};
         var rendered: i32 = 0;
@@ -203,7 +234,6 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
         try std.testing.expectEqual(@as(usize, 11), try auditFiniteFloats(sim));
     }
 
-    // Regression: +/-INFINITY / NaN pointer coordinates must NEVER poison steer/throttle
     {
         const inf_v = std.math.inf(f32);
         const nan_v = std.math.nan(f32);
@@ -219,7 +249,6 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
         try std.testing.expectEqual(@as(usize, 11), try auditFiniteFloats(sim));
     }
 
-    // Biome partition of unity
     var step: i32 = -5;
     while (step <= 100) : (step += 1) {
         const t = @as(f32, @floatFromInt(step)) * 0.9;
@@ -230,7 +259,6 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
     }
     try std.testing.expect(pw.scene.BiomeWeights.at(-10.0).eql(pw.scene.BiomeWeights.at(0.0)));
 
-    // FrameCtx bit-exact oracles (transition & portrait)
     const trans = pw.scene.FrameCtx.make(320, 180, 13.0, 13.0, 0.2, 0.0);
     try std.testing.expectEqual(@as(u32, 0x3F00_0000), fbits(trans.weights.valley));
     try std.testing.expectEqual(@as(u32, 0x3F00_0000), fbits(trans.weights.coast));
@@ -252,4 +280,125 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
     try std.testing.expectEqual(@as(u32, 0x42E4_6F2E), fbits(portrait.sun_x));
     try std.testing.expect(portrait.fog.eql(.{ .r = 54, .g = 34, .b = 68 }));
     try std.testing.expectEqual(@as(usize, 17), try auditFiniteFloats(portrait));
+}
+
+// ============================================================================
+// 3. Layer-by-layer Coast (11) & Alpine (10) bit-exact oracle tests
+// ============================================================================
+
+test "coast 11 layers bit-exact checkpoints" {
+    var storage: pw.fb.FramebufferStorage = .{};
+    var fb = pw.fb.Framebuffer.init(&storage.pixels);
+    _ = fb.resize(1920, 1080);
+    const c = pw.scene.FrameCtx.make(fb.width(), fb.height(), 20.0, 20.0, 0.0, 0.0);
+
+    pw.layers.sky.drawSky(c, &fb);          try expectFbHash(&fb, 0xF40E_D8E1_EB1A_A7E5);
+    pw.layers.sky.drawStars(c, &fb);        try expectFbHash(&fb, 0xEF4A_D9CE_0FE4_0D69);
+    pw.layers.sky.drawAurora(c, &fb);       try expectFbHash(&fb, 0xEF4A_D9CE_0FE4_0D69);
+    pw.layers.sky.drawSunsetSun(c, &fb);    try expectFbHash(&fb, 0xA6AB_430A_BB56_3E4C);
+    pw.layers.sky.drawClouds(c, &fb);       try expectFbHash(&fb, 0x541F_1B60_783D_E3C6);
+    pw.layers.terrain.drawMountains(c, &fb); try expectFbHash(&fb, 0xFFB0_55B6_45F9_7BCB);
+    pw.layers.entities.drawBirds(c, &fb);   try expectFbHash(&fb, 0xB4F8_5411_DFC2_133C);
+    pw.layers.terrain.drawGround(c, &fb);   try expectFbHash(&fb, 0x3B66_3C7F_A686_E267);
+    pw.layers.urban.drawUrbanBlocks(c, &fb); try expectFbHash(&fb, 0xE8B5_2C3C_69B4_82E6);
+    pw.layers.entities.drawSnow(c, &fb);    try expectFbHash(&fb, 0xE8B5_2C3C_69B4_82E6);
+    pw.layers.entities.drawVehicle(c, &fb); try expectFbHash(&fb, 0x3F5C_3AB7_7275_D786);
+}
+
+test "alpine 10 layers bit-exact checkpoints" {
+    var storage: pw.fb.FramebufferStorage = .{};
+    var fb = pw.fb.Framebuffer.init(&storage.pixels);
+    _ = fb.resize(1920, 1080);
+    const c = pw.scene.FrameCtx.make(fb.width(), fb.height(), 35.0, 35.0, 0.0, 0.0);
+
+    pw.layers.sky.drawSky(c, &fb);          try expectFbHash(&fb, 0x5BEA_8D54_6F2C_1E45);
+    pw.layers.sky.drawStars(c, &fb);        try expectFbHash(&fb, 0x9920_BB0B_D3F5_992B);
+    pw.layers.sky.drawAurora(c, &fb);       try expectFbHash(&fb, 0x208E_3A2D_7A9C_EF6A);
+    pw.layers.sky.drawClouds(c, &fb);       try expectFbHash(&fb, 0x2DFB_835F_5FDC_8FEF);
+    pw.layers.terrain.drawMountains(c, &fb); try expectFbHash(&fb, 0x35F1_C278_0B78_A982);
+    pw.layers.entities.drawBirds(c, &fb);   try expectFbHash(&fb, 0x2385_999E_D9EE_8D74);
+    pw.layers.terrain.drawGround(c, &fb);   try expectFbHash(&fb, 0xBE0A_AFD4_4D17_9675);
+    pw.layers.urban.drawUrbanBlocks(c, &fb); try expectFbHash(&fb, 0x3D3F_254E_1B75_8602);
+    pw.layers.entities.drawSnow(c, &fb);    try expectFbHash(&fb, 0x3A16_F05F_3C3D_ED6A);
+    pw.layers.entities.drawVehicle(c, &fb); try expectFbHash(&fb, 0xB54A_D021_825A_41D6);
+}
+
+// ============================================================================
+// 4. Full 12 Golden Frames + 150-tick Engine Simulation
+// ============================================================================
+
+test "12 full golden frames bit-exact" {
+    const GoldenScene = struct {
+        vw: i32,
+        vh: i32,
+        t: f32,
+        jt: f32,
+        steer: f32,
+        thr: f32,
+        expected: u64,
+    };
+
+    const scenes = [_]GoldenScene{
+        .{ .vw = 1920, .vh = 1080, .t = 0.05, .jt = 0.05, .steer = 0.00, .thr = 0.00, .expected = 0xACD2_8F81_4DFF_2194 },
+        .{ .vw = 1920, .vh = 1080, .t = 1.50, .jt = 1.50, .steer = 0.00, .thr = 0.00, .expected = 0x8C09_D38D_FA1C_65C7 },
+        .{ .vw = 1920, .vh = 1080, .t = 8.00, .jt = 8.00, .steer = 0.00, .thr = 0.00, .expected = 0x0B71_9164_327B_1C76 },
+        .{ .vw = 1920, .vh = 1080, .t = 13.00, .jt = 13.00, .steer = 0.20, .thr = 0.00, .expected = 0x6425_173F_3A65_5FF6 },
+        .{ .vw = 1920, .vh = 1080, .t = 20.00, .jt = 20.00, .steer = 0.00, .thr = 0.00, .expected = 0x3F5C_3AB7_7275_D786 },
+        .{ .vw = 1920, .vh = 1080, .t = 28.00, .jt = 28.00, .steer = -0.30, .thr = 0.00, .expected = 0xF224_3FCA_1157_BD6D },
+        .{ .vw = 1920, .vh = 1080, .t = 35.00, .jt = 35.00, .steer = 0.00, .thr = 0.00, .expected = 0xB54A_D021_825A_41D6 },
+        .{ .vw = 1920, .vh = 1080, .t = 43.00, .jt = 43.00, .steer = 0.00, .thr = 0.00, .expected = 0x7ABE_F1AB_ECF0_0DE6 },
+        .{ .vw = 1920, .vh = 1080, .t = 10.00, .jt = 10.00, .steer = 0.85, .thr = 0.95, .expected = 0x4DC3_F51F_AF98_279E },
+        .{ .vw = 1920, .vh = 1080, .t = 22.00, .jt = 22.00, .steer = -0.75, .thr = -0.85, .expected = 0x179E_E627_B9B4_777A },
+        .{ .vw = 390, .vh = 844, .t = 20.00, .jt = 20.00, .steer = 0.30, .thr = 0.40, .expected = 0xFAC2_55C9_3171_0C53 },
+        .{ .vw = 1920, .vh = 1080, .t = 7.75, .jt = 7.75, .steer = 0.00, .thr = 0.00, .expected = 0xD0FE_7B5C_CD9F_A652 },
+    };
+
+    var storage: pw.fb.FramebufferStorage = .{};
+    for (scenes) |s| {
+        var fb = pw.fb.Framebuffer.init(&storage.pixels);
+        _ = fb.resize(s.vw, s.vh);
+        const c = pw.scene.FrameCtx.make(fb.width(), fb.height(), s.t, s.jt, s.steer, s.thr);
+        try std.testing.expectEqual(@as(usize, 17), try auditFiniteFloats(c));
+        pw.layers.renderJourney(c, &fb);
+        try expectFbHash(&fb, s.expected);
+    }
+}
+
+test "full engine 150-tick simulation and unresized birth state" {
+    // 150-tick interactive simulation
+    {
+        var owned: pw.engine.OwnedEngine = .{};
+        owned.initInPlace();
+        const eng = &owned.engine;
+        try std.testing.expectEqual((@as(u32, 320) << 16) | 180, eng.resize(1920, 1080));
+
+        var rendered: i32 = 0;
+        eng.onKey(1, 1);
+        eng.onKey(2, 1);
+        for (0..60) |_| rendered += eng.tick(0.016);
+        eng.onKey(1, 0);
+        eng.onKey(2, 0);
+
+        eng.onPtr(0, 7, 500.0, 400.0, 1920.0, 1080.0);
+        eng.onPtr(1, 7, 300.0, 520.0, 1920.0, 1080.0);
+        for (0..60) |_| rendered += eng.tick(0.016);
+        eng.onPtr(2, 7, 0.0, 0.0, 0.0, 0.0);
+
+        for (0..30) |_| rendered += eng.tick(0.008);
+
+        try std.testing.expectEqual(@as(i32, 135), rendered);
+        try expectFbHash(&eng.fb, 0xB407_148E_08E4_6F43);
+        try std.testing.expectEqual(@as(usize, 11), try auditFiniteFloats(eng.sim));
+    }
+
+    // Engine valid from birth without prior resize() (no ensure_dims() needed)
+    {
+        var owned: pw.engine.OwnedEngine = .{};
+        owned.initInPlace();
+        const eng = &owned.engine;
+        try std.testing.expectEqual(@as(i32, 1), eng.tick(0.05));
+        try std.testing.expectEqual(@as(i32, 320), eng.fb.width());
+        try std.testing.expectEqual(@as(i32, 180), eng.fb.height());
+        try expectFbHash(&eng.fb, 0xACD2_8F81_4DFF_2194);
+    }
 }
