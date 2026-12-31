@@ -4,9 +4,11 @@
 //!   zig build             -> compiles demo.wasm, audits ABI, packages zig-out/index.html & zig-out/demo.wasm
 //!   zig build audit       -> compiles demo.wasm and prints detailed Wasm ABI & size breakdown
 //!   zig build update      -> updates repo-root index.html from the freshly audited build
-//!   zig build test        -> runs bit-exact golden tests + packager unit tests (-Doptimize=Debug|ReleaseSafe|ReleaseFast)
-//!   zig build test-all    -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager tests
-//!   zig build -Dbackend=llvm|self_hosted|auto -Dlto=full|none -> benchmark Wasm codegen options
+//!   zig build test        -> runs bit-exact golden tests, packager tests, and fuzz smoke tests
+//!   zig build test-all    -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager + fuzz smoke tests
+//!   zig build fuzz --fuzz=50000 -> runs coverage-guided fuzzing in ReleaseSafe mode
+//!   zig build fmt-check   -> verifies Zig formatting across build.zig, src/, tests/, and tools/
+//!   zig build -Dbackend=llvm|self_hosted|auto -Dlto=full|thin|none -> benchmark codegen/LTO
 
 const std = @import("std");
 
@@ -14,6 +16,12 @@ const WasmBackend = enum {
     llvm,
     self_hosted,
     auto,
+};
+
+const LtoOption = enum {
+    full,
+    thin,
+    none,
 };
 
 pub fn build(b: *std.Build) void {
@@ -32,11 +40,17 @@ pub fn build(b: *std.Build) void {
         "Optimize mode for wasm32-freestanding binary (default: small)",
     ) orelse .small;
 
-    const wasm_lto_opt = b.option(
-        std.zig.LtoMode,
+    const wasm_lto = b.option(
+        LtoOption,
         "lto",
-        "LTO mode for wasm32-freestanding binary (default: full on LLVM release builds)",
-    );
+        "LTO mode for LLVM wasm32 builds: full (default), thin, or none",
+    ) orelse .full;
+
+    const fuzz_optimize = b.option(
+        std.builtin.Optimize,
+        "fuzz-optimize",
+        "Optimize mode for fuzz target (default: safe)",
+    ) orelse .safe;
 
     // ------------------------------------------------------------------------
     // 1. Freestanding WebAssembly Core 1.0 target (MVP + nontrapping-fptoint)
@@ -74,7 +88,13 @@ pub fn build(b: *std.Build) void {
     wasm_exe.stack_size = 16 * 1024;
     wasm_exe.import_memory = false;
     wasm_exe.link_gc_sections = true;
-    wasm_exe.lto = wasm_lto_opt orelse (if (wasm_backend == .llvm and is_release_wasm) .full else .none);
+    if (wasm_backend == .llvm) {
+        wasm_exe.lto = switch (wasm_lto) {
+            .full => .full,
+            .thin => .thin,
+            .none => .none,
+        };
+    }
 
     const wasm_bin = wasm_exe.getEmittedBin();
 
@@ -123,9 +143,9 @@ pub fn build(b: *std.Build) void {
     update_step.dependOn(&install_audit.step);
 
     // ------------------------------------------------------------------------
-    // 3. Host test suites (golden bit-exact tests + packager unit tests)
+    // 3. Host test suites (golden bit-exact tests + packager + fuzz targets)
     // ------------------------------------------------------------------------
-    const test_step = b.step("test", "Run golden bit-exact engine tests and packager tests");
+    const test_step = b.step("test", "Run golden bit-exact engine tests, packager tests, and fuzz smoke tests");
     const run_golden = addGoldenTests(b, host_target, host_optimize);
     test_step.dependOn(&run_golden.step);
 
@@ -139,13 +159,37 @@ pub fn build(b: *std.Build) void {
     const run_pkg_tests = b.addRunArtifact(pkg_tests);
     test_step.dependOn(&run_pkg_tests.step);
 
-    // `zig build test-all`: full matrix across Debug, ReleaseSafe, and ReleaseFast.
-    const test_all_step = b.step("test-all", "Run golden tests in Debug, ReleaseSafe, and ReleaseFast + packager tests");
+    const run_fuzz = addFuzzTests(b, host_target, fuzz_optimize);
+    test_step.dependOn(&run_fuzz.step);
+
+    // Dedicated fuzz step: run with `zig build fuzz --fuzz=50000` (defaults to ReleaseSafe).
+    const fuzz_step = b.step("fuzz", "Run coverage-guided fuzz tests (use with --fuzz=50000)");
+    fuzz_step.dependOn(&run_fuzz.step);
+
+    // `zig build test-all`: full matrix across Debug, ReleaseSafe, and ReleaseFast + packager + fuzz smoke.
+    const test_all_step = b.step("test-all", "Run golden tests in Debug, ReleaseSafe, and ReleaseFast + packager & fuzz smoke tests");
     inline for ([_]std.builtin.Optimize{ .debug, .safe, .fast }) |opt| {
         const run_mode = addGoldenTests(b, host_target, opt);
         test_all_step.dependOn(&run_mode.step);
     }
     test_all_step.dependOn(&run_pkg_tests.step);
+    test_all_step.dependOn(&run_fuzz.step);
+
+    // ------------------------------------------------------------------------
+    // 4. Formatting verification (`zig build fmt-check`)
+    // ------------------------------------------------------------------------
+    const fmt_check = b.addFmt(.{
+        .paths = &.{
+            b.path("build.zig"),
+            b.path("build.zig.zon"),
+            b.path("src"),
+            b.path("tests"),
+            b.path("tools"),
+        },
+        .check = true,
+    });
+    const fmt_step = b.step("fmt-check", "Check Zig source formatting across the repository");
+    fmt_step.dependOn(&fmt_check.step);
 }
 
 fn addGoldenTests(
@@ -170,4 +214,34 @@ fn addGoldenTests(
         .root_module = test_mod,
     });
     return b.addRunArtifact(exe_tests);
+}
+
+fn addFuzzTests(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.Optimize,
+) *std.Build.Step.Run {
+    const pw_mod = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const pkg_mod = b.createModule(.{
+        .root_source_file = b.path("tools/package.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const fuzz_mod = b.createModule(.{
+        .root_source_file = b.path("tests/fuzz_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "pw", .module = pw_mod },
+            .{ .name = "pkg", .module = pkg_mod },
+        },
+    });
+    const fuzz_tests = b.addTest(.{
+        .root_module = fuzz_mod,
+    });
+    return b.addRunArtifact(fuzz_tests);
 }
