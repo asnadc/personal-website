@@ -6,7 +6,7 @@
 //!   zig build update      -> updates repo-root index.html from the freshly audited build
 //!   zig build test        -> runs bit-exact golden tests, packager tests, and fuzz smoke tests
 //!   zig build test-all    -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager + fuzz smoke tests
-//!   zig build fuzz --fuzz=50000 -> runs coverage-guided fuzzing in ReleaseSafe mode
+//!   zig build fuzz [-Dfuzz-filter=resize|engine|wasm] --fuzz=50000 -> coverage-guided fuzzing
 //!   zig build fmt-check   -> verifies Zig formatting across build.zig, src/, tests/, and tools/
 //!   zig build -Dbackend=llvm|self_hosted|auto -Dlto=full|thin|none -> benchmark codegen/LTO
 
@@ -51,6 +51,12 @@ pub fn build(b: *std.Build) void {
         "fuzz-optimize",
         "Optimize mode for fuzz target (default: safe)",
     ) orelse .safe;
+
+    const fuzz_filter = b.option(
+        []const u8,
+        "fuzz-filter",
+        "Optional test name filter for `zig build fuzz` (e.g. resize, engine, wasm)",
+    );
 
     // ------------------------------------------------------------------------
     // 1. Freestanding WebAssembly Core 1.0 target (MVP + nontrapping-fptoint)
@@ -159,10 +165,15 @@ pub fn build(b: *std.Build) void {
     const run_pkg_tests = b.addRunArtifact(pkg_tests);
     test_step.dependOn(&run_pkg_tests.step);
 
-    const run_fuzz = addFuzzTests(b, host_target, fuzz_optimize);
-    test_step.dependOn(&run_fuzz.step);
+    const run_fuzz_smoke = addFuzzTests(b, host_target, fuzz_optimize, &.{});
+    test_step.dependOn(&run_fuzz_smoke.step);
 
-    // Dedicated fuzz step: run with `zig build fuzz --fuzz=50000` (defaults to ReleaseSafe).
+    // Dedicated fuzz step: run with `zig build fuzz [-Dfuzz-filter=...] --fuzz=50000`.
+    const fuzz_filters: []const []const u8 = if (fuzz_filter) |f| &.{f} else &.{};
+    const run_fuzz = if (fuzz_filter != null)
+        addFuzzTests(b, host_target, fuzz_optimize, fuzz_filters)
+    else
+        run_fuzz_smoke;
     const fuzz_step = b.step("fuzz", "Run coverage-guided fuzz tests (use with --fuzz=50000)");
     fuzz_step.dependOn(&run_fuzz.step);
 
@@ -173,7 +184,7 @@ pub fn build(b: *std.Build) void {
         test_all_step.dependOn(&run_mode.step);
     }
     test_all_step.dependOn(&run_pkg_tests.step);
-    test_all_step.dependOn(&run_fuzz.step);
+    test_all_step.dependOn(&run_fuzz_smoke.step);
 
     // ------------------------------------------------------------------------
     // 4. Formatting verification (`zig build fmt-check`)
@@ -220,6 +231,7 @@ fn addFuzzTests(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.Optimize,
+    filters: []const []const u8,
 ) *std.Build.Step.Run {
     const pw_mod = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
@@ -242,6 +254,7 @@ fn addFuzzTests(
     });
     const fuzz_tests = b.addTest(.{
         .root_module = fuzz_mod,
+        .filters = filters,
     });
     return b.addRunArtifact(fuzz_tests);
 }

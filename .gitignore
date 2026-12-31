@@ -1,13 +1,9 @@
 # Build artifacts (Zig & WebAssembly)
 .zig-cache/
 zig-out/
-/build/
-*.o
 *.wasm
 *.wat
 *.map
-*.tmp.*
-*.opt.*
 
 # Editors & OS junk
 *~

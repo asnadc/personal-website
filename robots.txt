@@ -4,9 +4,13 @@ Allow: /
 
 # Prevent indexing of local source/build/test files if uploaded by mistake
 Disallow: /template.html
+Disallow: /build.zig
+Disallow: /build.zig.zon
 Disallow: /src/
 Disallow: /tests/
-Disallow: /*.hpp$
-Disallow: /*.cpp$
-Disallow: /*.sh$
+Disallow: /tools/
+Disallow: /zig-out/
+Disallow: /.zig-cache/
+Disallow: /*.zig$
+Disallow: /*.zon$
 Disallow: /*.wasm$
