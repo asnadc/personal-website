@@ -1,4 +1,6 @@
-# Build artifacts (C++26 -> WebAssembly)
+# Build artifacts (Zig & WebAssembly)
+.zig-cache/
+zig-out/
 /build/
 *.o
 *.wasm

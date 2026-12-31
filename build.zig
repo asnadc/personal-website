@@ -1,0 +1,163 @@
+//! Build graph for asnadc.com v4.0.0 (Zig 0.18, zero external dependencies).
+//!
+//! Main commands:
+//!   zig build             -> compiles demo.wasm, audits ABI, packages zig-out/index.html & zig-out/demo.wasm
+//!   zig build audit       -> compiles demo.wasm and prints detailed Wasm ABI & size breakdown
+//!   zig build update      -> updates repo-root index.html from the freshly audited build
+//!   zig build test        -> runs bit-exact golden tests + packager unit tests (-Doptimize=Debug|ReleaseSafe|ReleaseFast)
+//!   zig build test-all    -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager tests
+//!   zig build -Dbackend=llvm|self-hosted -> benchmark LLVM vs Zig self-hosted Wasm backend
+
+const std = @import("std");
+
+const WasmBackend = enum {
+    llvm,
+    self_hosted,
+    auto,
+};
+
+pub fn build(b: *std.Build) void {
+    const host_target = b.standardTargetOptions(.{});
+    const host_optimize = b.standardOptimizeOption(.{});
+
+    const wasm_backend = b.option(
+        WasmBackend,
+        "backend",
+        "Wasm codegen backend: llvm (default), self_hosted, or auto",
+    ) orelse .llvm;
+
+    const wasm_optimize = b.option(
+        std.builtin.Optimize,
+        "wasm-optimize",
+        "Optimize mode for wasm32-freestanding binary (default: small)",
+    ) orelse .small;
+
+    // ------------------------------------------------------------------------
+    // 1. Freestanding WebAssembly Core 1.0 target (MVP + nontrapping-fptoint)
+    // ------------------------------------------------------------------------
+    const wasm_target = b.resolveTargetQuery(.{
+        .cpu_arch = .wasm32,
+        .os_tag = .freestanding,
+        .cpu_model = .{ .explicit = &std.Target.wasm.cpu.mvp },
+        .cpu_features_add = std.Target.wasm.featureSet(&.{.nontrapping_fptoint}),
+    });
+
+    const wasm_mod = b.createModule(.{
+        .root_source_file = b.path("src/wasm_entry.zig"),
+        .target = wasm_target,
+        .optimize = wasm_optimize,
+        .strip = (wasm_optimize == .small or wasm_optimize == .fast),
+        .single_threaded = true,
+    });
+
+    const use_llvm: ?bool = switch (wasm_backend) {
+        .llvm => true,
+        .self_hosted => false,
+        .auto => null,
+    };
+
+    const wasm_exe = b.addExecutable(.{
+        .name = "demo",
+        .root_module = wasm_mod,
+        .use_llvm = use_llvm,
+    });
+    wasm_exe.entry = .disabled;
+    wasm_exe.rdynamic = true;
+    wasm_exe.stack_size = 16 * 1024;
+    wasm_exe.import_memory = false;
+
+    const wasm_bin = wasm_exe.getEmittedBin();
+
+    // ------------------------------------------------------------------------
+    // 2. Zero-dependency host ABI auditor & HTML packager (tools/package.zig)
+    // ------------------------------------------------------------------------
+    const pkg_mod = b.createModule(.{
+        .root_source_file = b.path("tools/package.zig"),
+        .target = host_target,
+        .optimize = .safe,
+    });
+    const pkg_exe = b.addExecutable(.{
+        .name = "package",
+        .root_module = pkg_mod,
+    });
+
+    // Package step: audits demo.wasm ABI and emits zig-out/index.html + zig-out/wasm-audit.txt
+    const pkg_run = b.addRunArtifact(pkg_exe);
+    pkg_run.addFileArg(wasm_bin);
+    pkg_run.addFileArg(b.path("template.html"));
+    const gen_html = pkg_run.addOutputFileArg("index.html");
+    const gen_audit = pkg_run.addOutputFileArg("wasm-audit.txt");
+
+    const install_wasm = b.addInstallFile(wasm_bin, "demo.wasm");
+    const install_html = b.addInstallFile(gen_html, "index.html");
+    const install_audit = b.addInstallFile(gen_audit, "wasm-audit.txt");
+
+    b.getInstallStep().dependOn(&install_wasm.step);
+    b.getInstallStep().dependOn(&install_html.step);
+    b.getInstallStep().dependOn(&install_audit.step);
+
+    // Explicit `zig build audit` step: always prints binary size & ABI breakdown to stdout.
+    const audit_run = b.addRunArtifact(pkg_exe);
+    audit_run.addArg("--audit-only");
+    audit_run.addFileArg(wasm_bin);
+    audit_run.has_side_effects = true;
+    const audit_step = b.step("audit", "Audit demo.wasm ABI invariants and print size breakdown");
+    audit_step.dependOn(&audit_run.step);
+
+    // Explicit `zig build update` step: updates tracked repo-root index.html cleanly.
+    const update_files = b.addUpdateSourceFiles();
+    update_files.addCopyFileToSource(gen_html, "index.html");
+    const update_step = b.step("update", "Build, audit, and update repo-root index.html");
+    update_step.dependOn(&update_files.step);
+    update_step.dependOn(&install_wasm.step);
+    update_step.dependOn(&install_audit.step);
+
+    // ------------------------------------------------------------------------
+    // 3. Host test suites (golden bit-exact tests + packager unit tests)
+    // ------------------------------------------------------------------------
+    const test_step = b.step("test", "Run golden bit-exact engine tests and packager tests");
+    const run_golden = addGoldenTests(b, host_target, host_optimize);
+    test_step.dependOn(&run_golden.step);
+
+    const pkg_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/package.zig"),
+            .target = host_target,
+            .optimize = host_optimize,
+        }),
+    });
+    const run_pkg_tests = b.addRunArtifact(pkg_tests);
+    test_step.dependOn(&run_pkg_tests.step);
+
+    // `zig build test-all`: full matrix across Debug, ReleaseSafe, and ReleaseFast.
+    const test_all_step = b.step("test-all", "Run golden tests in Debug, ReleaseSafe, and ReleaseFast + packager tests");
+    inline for ([_]std.builtin.Optimize{ .debug, .safe, .fast }) |opt| {
+        const run_mode = addGoldenTests(b, host_target, opt);
+        test_all_step.dependOn(&run_mode.step);
+    }
+    test_all_step.dependOn(&run_pkg_tests.step);
+}
+
+fn addGoldenTests(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.Optimize,
+) *std.Build.Step.Run {
+    const pw_mod = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const test_mod = b.createModule(.{
+        .root_source_file = b.path("tests/golden_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "pw", .module = pw_mod },
+        },
+    });
+    const exe_tests = b.addTest(.{
+        .root_module = test_mod,
+    });
+    return b.addRunArtifact(exe_tests);
+}
