@@ -42,59 +42,125 @@ if command -v wasm-opt >/dev/null 2>&1; then
   mv -f "$TMP_OPT" "$TMP_WASM"
 fi
 
-# Verify binary ABI invariants before embedding into index.html
-if command -v python3 >/dev/null 2>&1; then
-  python3 - "$TMP_WASM" << 'PYEOF'
-import sys
-from pathlib import Path
+# Verify binary ABI invariants before embedding into index.html using pure
+# POSIX utilities (od + awk, compatible with gawk, mawk, and BSD/macOS awk).
+LC_ALL=C od -An -tu1 -v "$TMP_WASM" | LC_ALL=C awk '
+  function die(msg) {
+    print "Error: " msg > "/dev/stderr"
+    exit 1
+  }
 
-SEC = {0:"Custom",1:"Type",2:"Import",3:"Function",4:"Table",5:"Memory",
-       6:"Global",7:"Export",8:"Start",9:"Element",10:"Code",11:"Data"}
+  function uleb32(limit,    r, mult, cnt, b) {
+    r = 0
+    mult = 1
+    cnt = 0
+    while (pos < limit) {
+      b = bytes[pos++]
+      cnt++
+      if (cnt > 5) die("ULEB128 exceeds 32-bit width")
+      if (cnt == 5 && b >= 16) die("ULEB128 overflows uint32")
+      if (b < 128) {
+        r += b * mult
+        return r
+      }
+      r += (b - 128) * mult
+      mult *= 128
+    }
+    die("truncated ULEB128 in Wasm binary")
+  }
 
-def leb(d, p):
-    r, s = 0, 0
-    while True:
-        b = d[p]; p += 1
-        r |= (b & 0x7F) << s
-        if not (b & 0x80):
-            return r, p
-        s += 7
+  {
+    for (i = 1; i <= NF; i++) {
+      bytes[++n] = $i + 0
+    }
+  }
 
-d = Path(sys.argv[1]).read_bytes()
-assert d[:8] == b"\x00asm\x01\x00\x00\x00", "Invalid Wasm magic/version"
-pos, secs, exports, nfunc, mem_pages = 8, {}, [], 0, 0
-while pos < len(d):
-    sid = d[pos]; pos += 1
-    slen, pos = leb(d, pos)
-    body = d[pos:pos+slen]; pos += slen
-    name = SEC.get(sid, f"S{sid}")
-    secs[name] = secs.get(name, 0) + slen
-    if sid == 2:
-        raise SystemExit("Error: unexpected Wasm Import section in freestanding binary")
-    elif sid == 3:
-        nfunc, _ = leb(body, 0)
-    elif sid == 5:
-        _, p = leb(body, 0)
-        p += 1  # flags
-        mem_pages, _ = leb(body, p)
-    elif sid == 7:
-        cnt, p = leb(body, 0)
-        for _ in range(cnt):
-            nl, p = leb(body, p)
-            nm = body[p:p+nl].decode(); p += nl + 1
-            _, p = leb(body, p)
-            exports.append(nm)
+  END {
+    if (n < 8) die("file too small to be a valid Wasm module")
+    if (bytes[1] != 0   || bytes[2] != 97  || bytes[3] != 115 || bytes[4] != 109 ||
+        bytes[5] != 1   || bytes[6] != 0   || bytes[7] != 0   || bytes[8] != 0) {
+      die("invalid Wasm magic/version header")
+    }
 
-expected = {"memory", "get_fb", "resize", "on_ptr", "on_key", "tick"}
-if set(exports) != expected:
-    raise SystemExit(f"Error: export mismatch: got {exports}, expected {sorted(expected)}")
-if mem_pages != 5:
-    raise SystemExit(f"Error: expected 5 linear memory pages (320 KiB), got {mem_pages}")
+    pos = 9
+    end_eof = n + 1
+    nfunc = 0
+    mem_seen = 0
+    mem_pages = 0
+    code_bytes = 0
+    data_bytes = 0
+    exp_total = 0
 
-print(f"Wasm audit OK: {len(d)} B ({len(d)/1024:.2f} KiB), {nfunc} funcs, "
-      f"Code={secs.get('Code',0)} B, Data={secs.get('Data',0)} B, mem={mem_pages} pages")
-PYEOF
-fi
+    while (pos < end_eof) {
+      sid = bytes[pos++]
+      slen = uleb32(end_eof)
+      sec_end = pos + slen
+      if (sec_end > end_eof) die("truncated Wasm section (id=" sid ")")
+
+      if (sid == 2) {
+        die("unexpected Wasm Import section in freestanding binary")
+      } else if (sid == 3) {
+        nfunc = uleb32(sec_end)
+      } else if (sid == 5) {
+        mem_cnt = uleb32(sec_end)
+        if (mem_cnt != 1) die("expected 1 linear memory, got " mem_cnt)
+        if (pos >= sec_end) die("truncated Wasm Memory section")
+        flags = bytes[pos++]
+        if (flags != 0 && flags != 1) die("unsupported Wasm Memory limits flags: " flags)
+        mem_pages = uleb32(sec_end)
+        if (flags == 1) uleb32(sec_end)
+        mem_seen++
+      } else if (sid == 7) {
+        cnt = uleb32(sec_end)
+        for (j = 0; j < cnt; j++) {
+          nl = uleb32(sec_end)
+          if (pos + nl > sec_end) die("truncated Wasm export name")
+          nm = ""
+          for (k = 0; k < nl; k++) {
+            nm = nm sprintf("%c", bytes[pos++])
+          }
+          if (pos >= sec_end) die("truncated Wasm export descriptor")
+          kind = bytes[pos++]
+          uleb32(sec_end)
+          if (nm in exports) die("duplicate Wasm export: " nm)
+          exports[nm] = kind
+          exp_total++
+        }
+        if (pos != sec_end) die("trailing bytes in Wasm Export section")
+      } else if (sid == 10) {
+        code_bytes += slen
+      } else if (sid == 11) {
+        data_bytes += slen
+      }
+
+      pos = sec_end
+    }
+
+    expected["memory"] = 2
+    expected["get_fb"] = 0
+    expected["resize"] = 0
+    expected["on_ptr"] = 0
+    expected["on_key"] = 0
+    expected["tick"]   = 0
+    expected_count = 6
+
+    if (exp_total != expected_count) {
+      die("export count mismatch: got " exp_total ", expected " expected_count)
+    }
+    for (nm in expected) {
+      if (!(nm in exports)) die("missing required Wasm export: " nm)
+      if (exports[nm] != expected[nm]) {
+        die("export kind mismatch for " nm ": got " exports[nm] ", expected " expected[nm])
+      }
+    }
+    if (mem_seen != 1 || mem_pages != 5) {
+      die("expected 1 memory with 5 linear pages (320 KiB), got count=" mem_seen " pages=" mem_pages)
+    }
+
+    printf "Wasm audit OK: %d B (%.2f KiB), %d funcs, Code=%d B, Data=%d B, mem=%d pages\n", \
+           n, n / 1024.0, nfunc, code_bytes, data_bytes, mem_pages
+  }
+'
 
 # Portable Base64 encoding (compatible with GNU and BSD base64)
 base64 < "$TMP_WASM" > "$TMP_B64"

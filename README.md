@@ -21,7 +21,7 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 * **Compilation Target:** WebAssembly Core 1.0 (`wasm32` `-mcpu=mvp -mnontrapping-fptoint`), size-optimized with Clang `-Oz -flto -fno-math-errno -fvisibility=hidden`, `--gc-sections`, `--lto-O2`, `--strip-all`, a bounded 16 KB stack placed before static data (`--stack-first`, `-z stack-size=16384`), `.bss`-placed static framebuffer and simulation state, compact `uint8_t` `.rodata` palettes, and optional `wasm-opt` (`--mvp-features --enable-nontrapping-float-to-int --converge`) post-processing
 * **Graphics:** Adaptive RGBA software framebuffer in static linear memory (`320×180` on widescreen 16:9+, dynamically matched to the viewport aspect ratio near a `57.6k`-pixel budget on narrower/portrait screens within a `65,536`-pixel static buffer), blitted zero-copy to an opaque Canvas 2D (`{ alpha: false }`, `image-rendering: pixelated`)
 * **Verification:** Dual-compiler host test suite (`./test.sh`) running under GCC 16 (`-std=c++26 -freflection -fcontracts`, STL hardening `_GLIBCXX_ASSERTIONS`, Static Reflection `P2996` enum/field audits, Saturation Arithmetic `P4052R0` cross-checks, ASan + UBSan) and Clang 23 (`-std=c++26`, ASan + UBSan), verifying compile-time `static_assert` proofs, 21 layer-by-layer checkpoints, 12 bit-exact golden frames, and a 150-tick interactive simulation
-* **Packaging:** Portable Base64-inlined Wasm verified by an automated binary ABI audit, stream-injected, validated, and atomically written into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
+* **Packaging:** Portable Base64-inlined Wasm verified by an automated pure-POSIX binary ABI audit (`od` + `awk`), stream-injected, validated, and atomically written into a self-contained `index.html` via `awk` with trimmed indentation (immune to missing `.wasm` MIME types on minimal static hosts; works offline via `file://`)
 * **Assets:** URL-encoded inline SVG favicon and native system fonts
 * **External Dependencies:** None
 
@@ -47,7 +47,7 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 ├── tests/
 │   └── golden_tests.cpp     # Compile-time proofs, Reflection/Contracts checks, 21+12+150-tick bit-exact tests
 ├── template.html            # Page markup, CSS, and minimal Wasm DOM bridge
-├── build.sh                 # Builds C++26 -> demo.wasm, audits ABI, and embeds into index.html
+├── build.sh                 # Builds C++26 -> demo.wasm, audits ABI (POSIX od/awk), and embeds into index.html
 ├── test.sh                  # Runs GCC 16 + Clang 23 C++26 host & freestanding verification suites
 ├── index.html               # Self-contained build artifact
 ├── robots.txt               # Crawler rules
@@ -61,7 +61,7 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 * `clang++` (Clang 23+ with `wasm32` backend) and `wasm-ld` (LLD) to build `demo.wasm`
 * `g++` (GCC 16+) recommended for full C++26 Static Reflection (`-freflection`) and Contracts (`-fcontracts`) host tests
-* A Linux / Unix environment with `bash`, `base64`, `awk`, and `python3` (for Wasm binary ABI audit)
+* A Linux / Unix environment with standard POSIX utilities (`bash`, `od`, `base64`, `awk`)
 * Optional: `wasm-opt` (Binaryen) for additional WebAssembly size reduction
 
 ### Test & Build
