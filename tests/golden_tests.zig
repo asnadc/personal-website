@@ -292,17 +292,17 @@ test "coast 11 layers bit-exact checkpoints" {
     _ = fb.resize(1920, 1080);
     const c = pw.scene.FrameCtx.make(fb.width(), fb.height(), 20.0, 20.0, 0.0, 0.0);
 
-    pw.layers.sky.drawSky(c, &fb);          try expectFbHash(&fb, 0xF40E_D8E1_EB1A_A7E5);
-    pw.layers.sky.drawStars(c, &fb);        try expectFbHash(&fb, 0xEF4A_D9CE_0FE4_0D69);
-    pw.layers.sky.drawAurora(c, &fb);       try expectFbHash(&fb, 0xEF4A_D9CE_0FE4_0D69);
-    pw.layers.sky.drawSunsetSun(c, &fb);    try expectFbHash(&fb, 0xA6AB_430A_BB56_3E4C);
-    pw.layers.sky.drawClouds(c, &fb);       try expectFbHash(&fb, 0x541F_1B60_783D_E3C6);
-    pw.layers.terrain.drawMountains(c, &fb); try expectFbHash(&fb, 0xFFB0_55B6_45F9_7BCB);
-    pw.layers.entities.drawBirds(c, &fb);   try expectFbHash(&fb, 0xB4F8_5411_DFC2_133C);
-    pw.layers.terrain.drawGround(c, &fb);   try expectFbHash(&fb, 0x3B66_3C7F_A686_E267);
-    pw.layers.urban.drawUrbanBlocks(c, &fb); try expectFbHash(&fb, 0xE8B5_2C3C_69B4_82E6);
-    pw.layers.entities.drawSnow(c, &fb);    try expectFbHash(&fb, 0xE8B5_2C3C_69B4_82E6);
-    pw.layers.entities.drawVehicle(c, &fb); try expectFbHash(&fb, 0x3F5C_3AB7_7275_D786);
+    pw.layers.sky.drawSky(&c, &fb);          try expectFbHash(&fb, 0xF40E_D8E1_EB1A_A7E5);
+    pw.layers.sky.drawStars(&c, &fb);        try expectFbHash(&fb, 0xEF4A_D9CE_0FE4_0D69);
+    pw.layers.sky.drawAurora(&c, &fb);       try expectFbHash(&fb, 0xEF4A_D9CE_0FE4_0D69);
+    pw.layers.sky.drawSunsetSun(&c, &fb);    try expectFbHash(&fb, 0xA6AB_430A_BB56_3E4C);
+    pw.layers.sky.drawClouds(&c, &fb);       try expectFbHash(&fb, 0x541F_1B60_783D_E3C6);
+    pw.layers.terrain.drawMountains(&c, &fb); try expectFbHash(&fb, 0xFFB0_55B6_45F9_7BCB);
+    pw.layers.entities.drawBirds(&c, &fb);   try expectFbHash(&fb, 0xB4F8_5411_DFC2_133C);
+    pw.layers.terrain.drawGround(&c, &fb);   try expectFbHash(&fb, 0x3B66_3C7F_A686_E267);
+    pw.layers.urban.drawUrbanBlocks(&c, &fb); try expectFbHash(&fb, 0xE8B5_2C3C_69B4_82E6);
+    pw.layers.entities.drawSnow(&c, &fb);    try expectFbHash(&fb, 0xE8B5_2C3C_69B4_82E6);
+    pw.layers.entities.drawVehicle(&c, &fb); try expectFbHash(&fb, 0x3F5C_3AB7_7275_D786);
 }
 
 test "alpine 10 layers bit-exact checkpoints" {
@@ -311,16 +311,16 @@ test "alpine 10 layers bit-exact checkpoints" {
     _ = fb.resize(1920, 1080);
     const c = pw.scene.FrameCtx.make(fb.width(), fb.height(), 35.0, 35.0, 0.0, 0.0);
 
-    pw.layers.sky.drawSky(c, &fb);          try expectFbHash(&fb, 0x5BEA_8D54_6F2C_1E45);
-    pw.layers.sky.drawStars(c, &fb);        try expectFbHash(&fb, 0x9920_BB0B_D3F5_992B);
-    pw.layers.sky.drawAurora(c, &fb);       try expectFbHash(&fb, 0x208E_3A2D_7A9C_EF6A);
-    pw.layers.sky.drawClouds(c, &fb);       try expectFbHash(&fb, 0x2DFB_835F_5FDC_8FEF);
-    pw.layers.terrain.drawMountains(c, &fb); try expectFbHash(&fb, 0x35F1_C278_0B78_A982);
-    pw.layers.entities.drawBirds(c, &fb);   try expectFbHash(&fb, 0x2385_999E_D9EE_8D74);
-    pw.layers.terrain.drawGround(c, &fb);   try expectFbHash(&fb, 0xBE0A_AFD4_4D17_9675);
-    pw.layers.urban.drawUrbanBlocks(c, &fb); try expectFbHash(&fb, 0x3D3F_254E_1B75_8602);
-    pw.layers.entities.drawSnow(c, &fb);    try expectFbHash(&fb, 0x3A16_F05F_3C3D_ED6A);
-    pw.layers.entities.drawVehicle(c, &fb); try expectFbHash(&fb, 0xB54A_D021_825A_41D6);
+    pw.layers.sky.drawSky(&c, &fb);          try expectFbHash(&fb, 0x5BEA_8D54_6F2C_1E45);
+    pw.layers.sky.drawStars(&c, &fb);        try expectFbHash(&fb, 0x9920_BB0B_D3F5_992B);
+    pw.layers.sky.drawAurora(&c, &fb);       try expectFbHash(&fb, 0x208E_3A2D_7A9C_EF6A);
+    pw.layers.sky.drawClouds(&c, &fb);       try expectFbHash(&fb, 0x2DFB_835F_5FDC_8FEF);
+    pw.layers.terrain.drawMountains(&c, &fb); try expectFbHash(&fb, 0x35F1_C278_0B78_A982);
+    pw.layers.entities.drawBirds(&c, &fb);   try expectFbHash(&fb, 0x2385_999E_D9EE_8D74);
+    pw.layers.terrain.drawGround(&c, &fb);   try expectFbHash(&fb, 0xBE0A_AFD4_4D17_9675);
+    pw.layers.urban.drawUrbanBlocks(&c, &fb); try expectFbHash(&fb, 0x3D3F_254E_1B75_8602);
+    pw.layers.entities.drawSnow(&c, &fb);    try expectFbHash(&fb, 0x3A16_F05F_3C3D_ED6A);
+    pw.layers.entities.drawVehicle(&c, &fb); try expectFbHash(&fb, 0xB54A_D021_825A_41D6);
 }
 
 // ============================================================================
@@ -359,7 +359,7 @@ test "12 full golden frames bit-exact" {
         _ = fb.resize(s.vw, s.vh);
         const c = pw.scene.FrameCtx.make(fb.width(), fb.height(), s.t, s.jt, s.steer, s.thr);
         try std.testing.expectEqual(@as(usize, 17), try auditFiniteFloats(c));
-        pw.layers.renderJourney(c, &fb);
+        pw.layers.renderJourney(&c, &fb);
         try expectFbHash(&fb, s.expected);
     }
 }

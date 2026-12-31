@@ -17,7 +17,7 @@ pub fn tickEngine(fb: *fb_mod.Framebuffer, sim: *input.SimState, dt: f32) i32 {
         sim.steer,
         sim.throttle,
     );
-    pipeline.renderJourney(ctx, fb);
+    pipeline.renderJourney(&ctx, fb);
     return 1;
 }
 

@@ -39,7 +39,7 @@ pub const BiomeWeights = struct {
         };
     }
 
-    pub inline fn eql(self: BiomeWeights, other: BiomeWeights) bool {
+    pub fn eql(self: BiomeWeights, other: BiomeWeights) bool {
         return self.valley == other.valley and self.coast == other.coast and self.alpine == other.alpine;
     }
 };
@@ -115,15 +115,15 @@ pub const FrameCtx = struct {
         };
     }
 
-    pub inline fn sceneMix(self: FrameCtx, val: f32, cst: f32, alp: f32) f32 {
+    pub inline fn sceneMix(self: *const FrameCtx, val: f32, cst: f32, alp: f32) f32 {
         return self.weights.mix(val, cst, alp);
     }
 
-    pub inline fn sceneMixColor(self: FrameCtx, val: color.ColorF, cst: color.ColorF, alp: color.ColorF) color.ColorF {
+    pub inline fn sceneMixColor(self: *const FrameCtx, val: color.ColorF, cst: color.ColorF, alp: color.ColorF) color.ColorF {
         return self.weights.mixColor(val, cst, alp);
     }
 
-    pub inline fn roadCenterX(self: FrameCtx, inv_y: f32) f32 {
+    pub fn roadCenterX(self: *const FrameCtx, inv_y: f32) f32 {
         return @as(f32, @floatFromInt(@divTrunc(self.w, 2))) + self.curve * inv_y * inv_y * (56.0 * self.w_scale);
     }
 };

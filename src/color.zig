@@ -1,6 +1,8 @@
 //! Little-endian ABGR pixel packing (Canvas ImageData), single-source 4x4 Bayer
 //! dithering tables (with comptime-derived half table), CRT scanline attenuation,
 //! and strongly-typed RGB values.
+//! Multi-field struct helpers (`ColorF`, `Rgb`, `Rgb8`, `lerpColor`) stay `inline`
+//! to prevent `.rodata` literal spills and Wasm shadow-stack traffic.
 
 const std = @import("std");
 const math = @import("math.zig");

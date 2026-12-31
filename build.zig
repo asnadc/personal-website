@@ -6,7 +6,7 @@
 //!   zig build update      -> updates repo-root index.html from the freshly audited build
 //!   zig build test        -> runs bit-exact golden tests + packager unit tests (-Doptimize=Debug|ReleaseSafe|ReleaseFast)
 //!   zig build test-all    -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager tests
-//!   zig build -Dbackend=llvm|self-hosted -> benchmark LLVM vs Zig self-hosted Wasm backend
+//!   zig build -Dbackend=llvm|self_hosted|auto -Dlto=full|none -> benchmark Wasm codegen options
 
 const std = @import("std");
 
@@ -32,6 +32,12 @@ pub fn build(b: *std.Build) void {
         "Optimize mode for wasm32-freestanding binary (default: small)",
     ) orelse .small;
 
+    const wasm_lto_opt = b.option(
+        std.zig.LtoMode,
+        "lto",
+        "LTO mode for wasm32-freestanding binary (default: full on LLVM release builds)",
+    );
+
     // ------------------------------------------------------------------------
     // 1. Freestanding WebAssembly Core 1.0 target (MVP + nontrapping-fptoint)
     // ------------------------------------------------------------------------
@@ -42,12 +48,14 @@ pub fn build(b: *std.Build) void {
         .cpu_features_add = std.Target.wasm.featureSet(&.{.nontrapping_fptoint}),
     });
 
+    const is_release_wasm = (wasm_optimize == .small or wasm_optimize == .fast);
     const wasm_mod = b.createModule(.{
         .root_source_file = b.path("src/wasm_entry.zig"),
         .target = wasm_target,
         .optimize = wasm_optimize,
-        .strip = (wasm_optimize == .small or wasm_optimize == .fast),
+        .strip = is_release_wasm,
         .single_threaded = true,
+        .omit_frame_pointer = is_release_wasm,
     });
 
     const use_llvm: ?bool = switch (wasm_backend) {
@@ -65,6 +73,8 @@ pub fn build(b: *std.Build) void {
     wasm_exe.rdynamic = true;
     wasm_exe.stack_size = 16 * 1024;
     wasm_exe.import_memory = false;
+    wasm_exe.link_gc_sections = true;
+    wasm_exe.lto = wasm_lto_opt orelse (if (wasm_backend == .llvm and is_release_wasm) .full else .none);
 
     const wasm_bin = wasm_exe.getEmittedBin();
 

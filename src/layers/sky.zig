@@ -8,9 +8,11 @@ const fb_mod = @import("../fb.zig");
 const math = @import("../math.zig");
 const scene = @import("../scene.zig");
 
-const CopperBar = struct {
-    y: f32,
-    col: color.Rgb8,
+const copper_cols = [4]color.Rgb8{
+    .{ .r = 10, .g = 75, .b = 220 },
+    .{ .r = 0, .g = 175, .b = 255 },
+    .{ .r = 90, .g = 235, .b = 255 },
+    .{ .r = 35, .g = 95, .b = 200 },
 };
 
 const CloudPuff = struct {
@@ -23,7 +25,7 @@ const CloudPuff = struct {
     alpha: f32,
 };
 
-fn drawShootingStars(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, vis: f32) void {
+fn drawShootingStars(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer, vis: f32) void {
     if (vis <= 0.05) return;
 
     const period: f32 = 7.5;
@@ -62,7 +64,7 @@ fn drawShootingStars(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, vis: f32) void 
 }
 
 fn drawCloudPuffImpl(
-    c: scene.FrameCtx,
+    c: *const scene.FrameCtx,
     fb: *fb_mod.Framebuffer,
     cx: i32,
     cy: i32,
@@ -117,7 +119,7 @@ fn drawCloudPuffImpl(
     }
 }
 
-inline fn drawCloudPuff(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, p: CloudPuff) void {
+inline fn drawCloudPuff(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer, p: CloudPuff) void {
     drawCloudPuffImpl(
         c,
         fb,
@@ -137,13 +139,13 @@ inline fn drawCloudPuff(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, p: CloudPuff
 
 /// Layer 1: biome-blended sky gradient, horizon glow, 4 Amiga copperbars,
 /// and 4x4 Bayer ordered dithering.
-pub fn drawSky(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawSky(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     const sy = c.sky_scale;
-    const bars = [4]CopperBar{
-        .{ .y = (34.0 + math.fastSin(c.t * 0.95) * 20.0) * sy, .col = .{ .r = 10, .g = 75, .b = 220 } },
-        .{ .y = (46.0 + math.fastSin(c.t * 0.95 + 0.9) * 22.0) * sy, .col = .{ .r = 0, .g = 175, .b = 255 } },
-        .{ .y = (58.0 + math.fastSin(c.t * 0.95 + 1.8) * 20.0) * sy, .col = .{ .r = 90, .g = 235, .b = 255 } },
-        .{ .y = (70.0 + math.fastSin(c.t * 0.65 + 2.7) * 16.0) * sy, .col = .{ .r = 35, .g = 95, .b = 200 } },
+    const bar_y = [4]f32{
+        (34.0 + math.fastSin(c.t * 0.95) * 20.0) * sy,
+        (46.0 + math.fastSin(c.t * 0.95 + 0.9) * 22.0) * sy,
+        (58.0 + math.fastSin(c.t * 0.95 + 1.8) * 20.0) * sy,
+        (70.0 + math.fastSin(c.t * 0.65 + 2.7) * 16.0) * sy,
     };
     const half_h = 10.5 * sy;
 
@@ -184,21 +186,21 @@ pub fn drawSky(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
         }
 
         if (copper_strength > 0.02) {
-            for (bars) |bar| {
-                const dy = math.absF(@as(f32, @floatFromInt(y)) - bar.y);
+            for (bar_y, &copper_cols) |by, *col| {
+                const dy = math.absF(@as(f32, @floatFromInt(y)) - by);
                 if (dy < half_h) {
                     const k = 1.0 - (dy / half_h);
                     const body = k * k * copper_strength;
                     const spec = body * k * k;
-                    s.r += @intFromFloat(@as(f32, @floatFromInt(bar.col.r)) * body + 95.0 * spec);
-                    s.g += @intFromFloat(@as(f32, @floatFromInt(bar.col.g)) * body + 120.0 * spec);
-                    s.b += @intFromFloat(@as(f32, @floatFromInt(bar.col.b)) * body + 130.0 * spec);
+                    s.r += @intFromFloat(@as(f32, @floatFromInt(col.r)) * body + 95.0 * spec);
+                    s.g += @intFromFloat(@as(f32, @floatFromInt(col.g)) * body + 120.0 * spec);
+                    s.b += @intFromFloat(@as(f32, @floatFromInt(col.b)) * body + 130.0 * spec);
                 }
             }
         }
 
         const scan = color.scanFactor(y);
-        const brow = color.bayer[@intCast(y & 3)];
+        const brow = &color.bayer[@intCast(y & 3)];
         const tile = [4]u32{
             color.Abgr.fromScannedRgbVal(s.addScalar(brow[0]), scan).toU32(),
             color.Abgr.fromScannedRgbVal(s.addScalar(brow[1]), scan).toU32(),
@@ -214,7 +216,7 @@ pub fn drawSky(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
 }
 
 /// Layer 2: 3D perspective starfield with boost-reactive streaks + shooting stars.
-pub fn drawStars(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawStars(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     const star_vis = math.lerpF(1.0, c.sceneMix(0.55, 0.18, 0.85), c.world_vis);
     const cx: f32 = @floatFromInt(@divTrunc(c.w, 2));
     const cy = @as(f32, @floatFromInt(c.horizon)) - 16.0 * c.sky_scale;
@@ -267,7 +269,7 @@ pub fn drawStars(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
 }
 
 /// Layer 3: undulating dual-curtain aurora borealis active in the Alpine biome.
-pub fn drawAurora(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawAurora(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     if (c.weights.alpine <= 0.01) return;
 
     const sy = c.sky_scale;
@@ -327,7 +329,7 @@ pub fn drawAurora(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
 
 /// Layer 4: sunset coast solar disk with horizon glare, 3-stop gradient,
 /// animated retro scan-slices, anti-aliased rim, and radial halo.
-pub fn drawSunsetSun(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawSunsetSun(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     if (c.weights.coast <= 0.01) return;
 
     const sun_x: i32 = @intFromFloat(c.sun_x);
@@ -444,7 +446,7 @@ pub fn drawSunsetSun(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
 }
 
 /// Layer 5: stratified two-plane parallax clouds (3 overlapping puffs per bank).
-pub fn drawClouds(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawClouds(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     if (c.world_vis <= 0.01) return;
 
     const top = c.sceneMixColor(

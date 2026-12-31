@@ -22,44 +22,44 @@ pub const Framebuffer = struct {
     h: i32 = config.base_h,
     ready: bool = false,
 
-    pub inline fn init(storage: *[config.max_pixels]u32) Framebuffer {
+    pub fn init(storage: *[config.max_pixels]u32) Framebuffer {
         return .{ .storage = storage };
     }
 
-    pub inline fn width(self: Framebuffer) i32 {
+    pub fn width(self: Framebuffer) i32 {
         return self.w;
     }
 
-    pub inline fn height(self: Framebuffer) i32 {
+    pub fn height(self: Framebuffer) i32 {
         return self.h;
     }
 
-    pub inline fn packedDims(self: Framebuffer) u32 {
+    pub fn packedDims(self: Framebuffer) u32 {
         return (@as(u32, @intCast(self.w)) << 16) | @as(u32, @intCast(self.h));
     }
 
-    pub inline fn dataPtr(self: *Framebuffer) [*]u32 {
+    pub fn dataPtr(self: *Framebuffer) [*]u32 {
         return self.storage;
     }
 
-    pub inline fn pixels(self: *const Framebuffer) []const u32 {
+    pub fn pixels(self: *const Framebuffer) []const u32 {
         const len = @as(usize, @intCast(self.w)) * @as(usize, @intCast(self.h));
         return self.storage[0..len];
     }
 
-    pub inline fn at(self: *Framebuffer, y: i32, x: i32) *u32 {
+    pub fn at(self: *Framebuffer, y: i32, x: i32) *u32 {
         std.debug.assert(x >= 0 and x < self.w and y >= 0 and y < self.h);
         const idx = @as(usize, @intCast(y)) * @as(usize, @intCast(self.w)) + @as(usize, @intCast(x));
         return &self.storage[idx];
     }
 
-    pub inline fn atConst(self: *const Framebuffer, y: i32, x: i32) u32 {
+    pub fn atConst(self: *const Framebuffer, y: i32, x: i32) u32 {
         std.debug.assert(x >= 0 and x < self.w and y >= 0 and y < self.h);
         const idx = @as(usize, @intCast(y)) * @as(usize, @intCast(self.w)) + @as(usize, @intCast(x));
         return self.storage[idx];
     }
 
-    pub inline fn row(self: *Framebuffer, y: i32) []u32 {
+    pub fn row(self: *Framebuffer, y: i32) []u32 {
         std.debug.assert(y >= 0 and y < self.h);
         const stride: usize = @intCast(self.w);
         const start = @as(usize, @intCast(y)) * stride;
@@ -168,7 +168,9 @@ pub const Framebuffer = struct {
         const xe: usize = @intCast(math.minI(x1, self.w - 1));
         const col = color.Abgr.fromScannedRgb(r, g, b, color.scanFactor(y)).toU32();
         const dst = self.row(y);
-        @memset(dst[xs .. xe + 1], col);
+        for (dst[xs .. xe + 1]) |*px| {
+            px.* = col;
+        }
     }
 
     pub inline fn drawHlineRgb(self: *Framebuffer, x0: i32, x1: i32, y: i32, col: color.Rgb) void {

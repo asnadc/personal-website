@@ -27,7 +27,7 @@ const bird_flap = [config.num_birds]f32{ 4.0, 4.6, 5.0, 4.3, 5.3, 5.8, 6.4 };
 const bird_glide = [config.num_birds]f32{ 0.56, 0.72, 0.64, 0.81, 0.69, 0.85, 0.61 };
 
 /// Layer 7: organic splitting/merging bird flock with lighting-aware underside.
-pub fn drawBirds(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawBirds(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     const birds_vis = c.birds_vis * (1.0 - c.weights.alpine * 0.85);
     if (birds_vis <= 0.01) return;
 
@@ -158,7 +158,7 @@ pub fn drawBirds(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
 }
 
 /// Layer 10: gentle drifting snow particles active in the Aurora Alpine scene.
-pub fn drawSnow(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawSnow(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     if (c.weights.alpine <= 0.01) return;
 
     var i: i32 = 0;
@@ -178,7 +178,7 @@ pub fn drawSnow(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
 }
 
 /// Layer 11: retro-futuristic flying hover-glider (rear 3rd-person view).
-pub fn drawVehicle(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawVehicle(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     const enter = c.ship_enter;
     if (enter <= 0.001) return;
 
@@ -218,7 +218,8 @@ pub fn drawVehicle(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     const trail_len: i32 = 15 + @as(i32, @intFromFloat(boost * 7.0 - brake * 5.0));
     const trail_base = (0.34 + boost * 0.16 - brake * 0.14) * enter;
     const trail_step_y = 0.85 + boost * 0.15;
-    for ([_]i32{ -1, 1 }) |side| {
+    var side: i32 = -1;
+    while (side <= 1) : (side += 2) {
         const tip_x = cx_f + @as(f32, @floatFromInt(side * 19));
         const tip_y = cy_f + 4.5 + @as(f32, @floatFromInt(side * 19)) * bank;
 
@@ -304,7 +305,8 @@ pub fn drawVehicle(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     const plume_len: i32 = if (boost > 0.02) 3 + @as(i32, @intFromFloat(boost * 11.0)) else 0;
     const glow_y1: i32 = 3 + @as(i32, @intFromFloat(boost * 3.0));
 
-    for ([_]i32{ -1, 1 }) |side| {
+    side = -1;
+    while (side <= 1) : (side += 2) {
         const tx = cx + side * 4;
         const ty = cy + 3 + @as(i32, @intFromFloat(@as(f32, @floatFromInt(side * 4)) * bank));
 

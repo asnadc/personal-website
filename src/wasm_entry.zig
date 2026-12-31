@@ -1,6 +1,7 @@
 //! Freestanding WebAssembly Core 1.0 entry point (5 C-ABI exports, zero imports).
-//! Decoupled static .bss allocations keep both the 256 KiB pixel buffer and SimState
-//! completely out of the .wasm Data section (only fb's 16-byte view sits in .data).
+//! Single module-private `g_fb` bound to decoupled `.bss` storage allows LLVM LTO
+//! (GlobalOpt + IPSCCP) to eliminate the `fb` pointer argument across the renderer
+//! and constant-fold `&g_storage.pixels` directly out of `.data`.
 
 const std = @import("std");
 const pw = @import("root.zig");

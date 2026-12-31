@@ -78,31 +78,36 @@ inline fn facadeFromBits(v: u32) FacadeStyle {
     };
 }
 
-const pal_valley: ArchPalette = .{
-    .front = .{ .r = 11, .g = 22, .b = 44 },
-    .side = .{ .r = 19, .g = 38, .b = 68 },
-    .roof = .{ .r = 58, .g = 152, .b = 198 },
-    .win = .{ .r = 72, .g = 218, .b = 248 },
-    .alt = .{ .r = 235, .g = 182, .b = 112 },
-    .snow_cap = false,
-};
-
-const pal_coast: ArchPalette = .{
-    .front = .{ .r = 24, .g = 16, .b = 38 },
-    .side = .{ .r = 42, .g = 24, .b = 50 },
-    .roof = .{ .r = 155, .g = 76, .b = 94 },
-    .win = .{ .r = 248, .g = 162, .b = 96 },
-    .alt = .{ .r = 245, .g = 108, .b = 148 },
-    .snow_cap = false,
-};
-
-const pal_alpine: ArchPalette = .{
-    .front = .{ .r = 16, .g = 32, .b = 54 },
-    .side = .{ .r = 28, .g = 52, .b = 78 },
-    .roof = .{ .r = 96, .g = 174, .b = 208 },
-    .win = .{ .r = 108, .g = 238, .b = 222 },
-    .alt = .{ .r = 175, .g = 228, .b = 255 },
-    .snow_cap = true,
+/// Contiguous palette table indexed directly by `@backingInt(BiomeKind)`
+/// (power-of-2 stride 16 B -> zero pointer switch table in .rodata).
+const palettes = [3]ArchPalette{
+    // .valley (0)
+    .{
+        .front = .{ .r = 11, .g = 22, .b = 44 },
+        .side = .{ .r = 19, .g = 38, .b = 68 },
+        .roof = .{ .r = 58, .g = 152, .b = 198 },
+        .win = .{ .r = 72, .g = 218, .b = 248 },
+        .alt = .{ .r = 235, .g = 182, .b = 112 },
+        .snow_cap = false,
+    },
+    // .coast (1)
+    .{
+        .front = .{ .r = 24, .g = 16, .b = 38 },
+        .side = .{ .r = 42, .g = 24, .b = 50 },
+        .roof = .{ .r = 155, .g = 76, .b = 94 },
+        .win = .{ .r = 248, .g = 162, .b = 96 },
+        .alt = .{ .r = 245, .g = 108, .b = 148 },
+        .snow_cap = false,
+    },
+    // .alpine (2)
+    .{
+        .front = .{ .r = 16, .g = 32, .b = 54 },
+        .side = .{ .r = 28, .g = 52, .b = 78 },
+        .roof = .{ .r = 96, .g = 174, .b = 208 },
+        .win = .{ .r = 108, .g = 238, .b = 222 },
+        .alt = .{ .r = 175, .g = 228, .b = 255 },
+        .snow_cap = true,
+    },
 };
 
 const TierSlot = struct {
@@ -205,7 +210,7 @@ fn drawContactAo(fb: *fb_mod.Framebuffer, cx: i32, base_y: i32, half_w: i32, fog
 
 /// Taperable 2-face 3D prism with 4 building-local facade styles.
 fn drawPrismImpl(
-    c: scene.FrameCtx,
+    c: *const scene.FrameCtx,
     fb: *fb_mod.Framebuffer,
     p: *const ArchPalette,
     cx: i32,
@@ -359,7 +364,7 @@ fn drawPrismImpl(
     }
 }
 
-inline fn drawPrism(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPalette, d: PrismDesc) void {
+inline fn drawPrism(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPalette, d: PrismDesc) void {
     drawPrismImpl(
         c,
         fb,
@@ -379,7 +384,7 @@ inline fn drawPrism(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPa
 }
 
 fn drawDomeImpl(
-    c: scene.FrameCtx,
+    c: *const scene.FrameCtx,
     fb: *fb_mod.Framebuffer,
     p: *const ArchPalette,
     cx: i32,
@@ -432,12 +437,12 @@ fn drawDomeImpl(
     }
 }
 
-inline fn drawDome(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPalette, d: DomeDesc) void {
+inline fn drawDome(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPalette, d: DomeDesc) void {
     drawDomeImpl(c, fb, p, d.cx, d.base_y, d.rx, d.ry, d.side, d.fog);
 }
 
 fn drawSkybridgeImpl(
-    c: scene.FrameCtx,
+    c: *const scene.FrameCtx,
     fb: *fb_mod.Framebuffer,
     p: *const ArchPalette,
     x_a_in: i32,
@@ -497,12 +502,12 @@ fn drawSkybridgeImpl(
     }
 }
 
-inline fn drawSkybridge(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPalette, d: SkybridgeDesc) void {
+inline fn drawSkybridge(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPalette, d: SkybridgeDesc) void {
     drawSkybridgeImpl(c, fb, p, d.x_a, d.x_b, d.y_mid, d.height, d.fog);
 }
 
 fn drawCrownImpl(
-    c: scene.FrameCtx,
+    c: *const scene.FrameCtx,
     fb: *fb_mod.Framebuffer,
     p: *const ArchPalette,
     cx: i32,
@@ -548,16 +553,16 @@ fn drawCrownImpl(
     }
 }
 
-inline fn drawCrown(c: scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPalette, d: CrownDesc) void {
+inline fn drawCrown(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer, p: *const ArchPalette, d: CrownDesc) void {
     drawCrownImpl(c, fb, p, d.cx, d.top_y, d.hw, d.spire_h, d.fog, d.seed);
 }
 
 fn drawKitbashBuilding(
-    c: scene.FrameCtx,
+    c: *const scene.FrameCtx,
     fb: *fb_mod.Framebuffer,
     pal: *const ArchPalette,
-    rc: RowSideCtx,
-    sl: TierSlot,
+    rc: *const RowSideCtx,
+    sl: *const TierSlot,
     tier: i32,
 ) void {
     const sx = sl.sx;
@@ -801,7 +806,7 @@ fn drawKitbashBuilding(
     }
 }
 
-fn buildTierSlot(rc: RowSideCtx, tier: i32) TierSlot {
+fn buildTierSlot(rc: *const RowSideCtx, tier: i32) TierSlot {
     const seed: u32 = @bitCast(rc.row_id *% 29 +% tier *% 7 +% (if (rc.side < 0) @as(i32, 3) else @as(i32, 17)));
     const h0 = math.hashU32(seed);
     const occ = h0 & 7;
@@ -865,12 +870,12 @@ fn buildTierSlot(rc: RowSideCtx, tier: i32) TierSlot {
 }
 
 fn maybeDrawInterTierBridge(
-    c: scene.FrameCtx,
+    c: *const scene.FrameCtx,
     fb: *fb_mod.Framebuffer,
     pal: *const ArchPalette,
-    rc: RowSideCtx,
-    outer: TierSlot,
-    inner: TierSlot,
+    rc: *const RowSideCtx,
+    outer: *const TierSlot,
+    inner: *const TierSlot,
     outer_tier: i32,
 ) void {
     if (!outer.active or !inner.active or rc.br_h < 2) return;
@@ -894,7 +899,7 @@ fn maybeDrawInterTierBridge(
 }
 
 /// Layer 9: depth-sorted urban blocks locked to their birth-time biome and district.
-pub fn drawUrbanBlocks(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawUrbanBlocks(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     const travel = c.journey_t * config.travel_speed;
     const base_row = math.floorI(travel / config.block_spacing);
     const depth_k = config.depth_base * c.cam_scale;
@@ -928,16 +933,13 @@ pub fn drawUrbanBlocks(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
             .alpine
         else
             .valley;
-        const pal: *const ArchPalette = switch (biome) {
-            .coast => &pal_coast,
-            .alpine => &pal_alpine,
-            .valley => &pal_valley,
-        };
+        const pal: *const ArchPalette = &palettes[@backingInt(biome)];
 
         const district_id = math.floorI(@as(f32, @floatFromInt(row_id)) / 6.0);
         const br_h = math.minI(@intFromFloat(0.16 * px_per_u), 5);
 
-        for ([_]i32{ -1, 1 }) |side| {
+        var side: i32 = -1;
+        while (side <= 1) : (side += 2) {
             if (side > 0 and rw.coast > 0.30) continue;
 
             const dist_h = math.hashU32(@bitCast(
@@ -958,7 +960,7 @@ pub fn drawUrbanBlocks(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
             // Precompute all 3 lateral tiers cleanly in a fixed array.
             var slots: [3]TierSlot = undefined;
             for (0..3) |tu| {
-                slots[tu] = buildTierSlot(rc, @intCast(tu));
+                slots[tu] = buildTierSlot(&rc, @intCast(tu));
             }
 
             // Draw outer-to-inner: tier 2 -> bridge -> tier 1 -> bridge -> tier 0.
@@ -967,10 +969,10 @@ pub fn drawUrbanBlocks(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
                 ti -= 1;
                 const t: i32 = @intCast(ti);
                 if (slots[ti].active) {
-                    drawKitbashBuilding(c, fb, pal, rc, slots[ti], t);
+                    drawKitbashBuilding(c, fb, pal, &rc, &slots[ti], t);
                 }
                 if (ti > 0) {
-                    maybeDrawInterTierBridge(c, fb, pal, rc, slots[ti], slots[ti - 1], t);
+                    maybeDrawInterTierBridge(c, fb, pal, &rc, &slots[ti], &slots[ti - 1], t);
                 }
             }
         }

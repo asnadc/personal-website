@@ -56,7 +56,7 @@ const RidgeColors = struct {
     c0: color.ColorF,
     ck: color.ColorF,
 
-    fn fromStyle(c: scene.FrameCtx, st: RidgeStyle) RidgeColors {
+    fn fromStyle(c: *const scene.FrameCtx, st: *const RidgeStyle) RidgeColors {
         return .{
             .snow_lo = st.snow_lo,
             .snow_hi = st.snow_hi,
@@ -69,13 +69,13 @@ const RidgeColors = struct {
 };
 
 fn drawMountainSpan(
-    c: scene.FrameCtx,
+    c: *const scene.FrameCtx,
     fb: *fb_mod.Framebuffer,
     x: i32,
     top_y: i32,
     y_end: i32,
     denom: f32,
-    rc: RidgeColors,
+    rc: *const RidgeColors,
 ) void {
     const y_start = math.maxI(top_y, 0);
     const y_stop = math.minI(y_end, c.h - 1);
@@ -98,11 +98,11 @@ fn drawMountainSpan(
 }
 
 /// Layer 6: two parallax mountain ridges with Alpine snowcaps and Coast right-side masking.
-pub fn drawMountains(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawMountains(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     if (c.world_vis <= 0.001) return;
 
-    const far_col = RidgeColors.fromStyle(c, far_ridge);
-    const near_col = RidgeColors.fromStyle(c, near_ridge);
+    const far_col = RidgeColors.fromStyle(c, &far_ridge);
+    const near_col = RidgeColors.fromStyle(c, &near_ridge);
 
     const alp_far_boost = 1.0 + c.weights.alpine * 0.55;
     const alp_near_boost = 1.0 + c.weights.alpine * 0.35;
@@ -134,14 +134,14 @@ pub fn drawMountains(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
 
         // Draw only the visible upper portion of the far ridge (no overdraw).
         const far_end = math.minI(top_near - 1, c.horizon);
-        drawMountainSpan(c, fb, x, top_far, far_end, h_far * m_scale + 1.0, far_col);
-        drawMountainSpan(c, fb, x, top_near, c.horizon, h_near * m_scale + 1.0, near_col);
+        drawMountainSpan(c, fb, x, top_far, far_end, h_far * m_scale + 1.0, &far_col);
+        drawMountainSpan(c, fb, x, top_near, c.horizon, h_near * m_scale + 1.0, &near_col);
     }
 }
 
 /// Layer 8: curving perspective ground morphing from intro cyber grid into a
 /// synchronized urban street grid and Sunset Coast shimmering ocean.
-pub fn drawGround(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
+pub fn drawGround(c: *const scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
     const sway = math.fastSin(c.t * 0.4) * 1.4 * (1.0 - c.world_vis);
     const travel = c.journey_t * config.travel_speed;
 
@@ -240,7 +240,7 @@ pub fn drawGround(c: scene.FrameCtx, fb: *fb_mod.Framebuffer) void {
 
         const scan = color.scanFactor(y);
         // Comptime-derived Bayer half-matrix row (zero per-scanline recomputation).
-        const bh = color.bayer_half[@intCast(y & 3)];
+        const bh = &color.bayer_half[@intCast(y & 3)];
 
         const row = fb.row(y);
         for (row, 0..) |*px, xu| {

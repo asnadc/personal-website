@@ -1,5 +1,8 @@
 //! Freestanding comptime/runtime math primitives matching the bit-exact
 //! engine without libm.
+//! Tiny 1-2 opcode helpers stay `inline`; multi-opcode pure-scalar helpers
+//! (`wrapF`, `smoothstep`, `fastSin`, `hashU32`, `hashF`, `depthFog`) stay
+//! normal `fn` so LLVM -Oz (.small) outlines them into minimal Wasm bytecode.
 
 const std = @import("std");
 const config = @import("config.zig");
@@ -38,13 +41,13 @@ pub inline fn maxF(a: f32, b: f32) f32 {
     return if (a > b) a else b;
 }
 
+/// Native Wasm MVP `f32.floor` (1-byte opcode) + saturating truncation.
 pub inline fn floorI(x: f32) i32 {
-    const i: i32 = @intFromFloat(x);
-    return if (x < @as(f32, @floatFromInt(i))) i - 1 else i;
+    return @intFromFloat(@floor(x));
 }
 
 pub inline fn roundI(x: f32) i32 {
-    return floorI(x + 0.5);
+    return @intFromFloat(@floor(x + 0.5));
 }
 
 pub inline fn clampI(x: i32, lo: i32, hi: i32) i32 {
@@ -61,12 +64,12 @@ pub inline fn lerpF(a: f32, b: f32, t: f32) f32 {
     return a + (b - a) * t;
 }
 
-pub inline fn wrapF(x: f32, period: f32) f32 {
+pub fn wrapF(x: f32, period: f32) f32 {
     std.debug.assert(period > 0.0);
-    return x - period * @as(f32, @floatFromInt(floorI(x / period)));
+    return x - period * @floor(x / period);
 }
 
-pub inline fn smoothstep(edge0: f32, edge1: f32, x: f32) f32 {
+pub fn smoothstep(edge0: f32, edge1: f32, x: f32) f32 {
     std.debug.assert(edge1 > edge0);
     const u = clampF((x - edge0) / (edge1 - edge0), 0.0, 1.0);
     return u * u * (3.0 - 2.0 * u);
@@ -100,11 +103,11 @@ pub fn hashU32(x_in: u32) u32 {
     return x;
 }
 
-pub inline fn hashF(seed: u32) f32 {
+pub fn hashF(seed: u32) f32 {
     return @as(f32, @floatFromInt(hashU32(seed) & 0xFFFF)) / 65535.0;
 }
 
-pub inline fn depthFog(depth: f32) f32 {
+pub fn depthFog(depth: f32) f32 {
     return 1.0 / (1.0 + depth * depth * 0.015);
 }
 
