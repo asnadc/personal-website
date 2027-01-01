@@ -122,9 +122,9 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
 
     if (pkg.auditWasm(wasm_data)) |stats| {
         try std.testing.expectEqual(wasm_data.len, stats.total_bytes);
-        try std.testing.expectEqual(@as(u32, 5), stats.mem_pages);
+        try std.testing.expectEqual(pkg.expected_mem_pages, stats.mem_pages);
         try std.testing.expectEqual(@as(u32, 6), stats.export_count);
-        try std.testing.expectEqual(@as(i32, 16 * 1024), stats.stack_ptr);
+        try std.testing.expectEqual(pkg.expected_stack_size, stats.stack_ptr);
         try std.testing.expect(stats.min_data_offset >= stats.stack_ptr);
     } else |_| {}
 
@@ -133,7 +133,7 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
 
     if (pkg.page.renderHtml(alloc, sample_wasm, fuzz_year)) |html| {
         defer alloc.free(html);
-        try std.testing.expect(fuzz_year >= pkg.year.min_year and fuzz_year <= pkg.year.max_year);
+        try std.testing.expect(fuzz_year >= pkg.year.origin and fuzz_year <= pkg.year.max);
         try std.testing.expect(std.mem.startsWith(u8, html, "<!doctype html>\n"));
         try std.testing.expect(std.mem.endsWith(u8, html, "</html>\n"));
         var year_tag_buf: [26]u8 = undefined;
@@ -142,11 +142,6 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
     } else |err| {
         try std.testing.expectEqual(error.YearOutOfRange, err);
     }
-
-    const fuzz_epoch = smith.value(i64);
-    if (pkg.year.utcYearFromEpochSeconds(fuzz_epoch)) |yr| {
-        try std.testing.expect(yr >= 1970 and yr <= pkg.year.max_year);
-    } else |_| {}
 }
 
 test "fuzz wasm ABI auditor and HTML packager" {

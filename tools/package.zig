@@ -370,7 +370,7 @@ pub fn main(init: std.process.Init) !void {
         year.currentEpochSeconds(io)
     else
         0;
-    const copyright_year = try year.resolveCopyrightYear(cli_year, sde, now_sec);
+    const copyright_year = try year.resolve(cli_year, sde, now_sec);
 
     const html_path = positional[1];
     const html_bytes = try page.renderHtml(arena, wasm_bytes, copyright_year);

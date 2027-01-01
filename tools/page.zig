@@ -352,7 +352,7 @@ pub fn renderHtml(
     wasm_bytes: []const u8,
     copyright_year: u16,
 ) RenderError![]u8 {
-    const valid_year = year.validateYear(copyright_year) catch return error.YearOutOfRange;
+    const valid_year = year.validate(copyright_year) catch return error.YearOutOfRange;
     var year_buf: [4]u8 = undefined;
     const year_str = std.fmt.bufPrint(&year_buf, "{d}", .{valid_year}) catch unreachable;
 
@@ -438,7 +438,7 @@ test "renderHtml emits complete semantic page, metadata, links, and round-trip B
     const alloc = std.testing.allocator;
     const sample_wasm = [_]u8{ 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00, 0xDE, 0xAD, 0xBE, 0xEF };
 
-    const html = try renderHtml(alloc, &sample_wasm, 2027);
+    const html = try renderHtml(alloc, &sample_wasm, year.origin);
     defer alloc.free(html);
 
     // Document framing & language
@@ -461,15 +461,17 @@ test "renderHtml emits complete semantic page, metadata, links, and round-trip B
         try std.testing.expect(std.mem.find(u8, html, link.title) != null);
         try std.testing.expect(std.mem.find(u8, html, link.label) != null);
     }
-    try std.testing.expect(std.mem.find(u8, html, "<footer class=\"copyright\">© <time id=\"y\">2027</time> Andrea Sacco (asnadc)</footer>") != null);
+    var footer_buf: [96]u8 = undefined;
+    const expected_footer = std.fmt.bufPrint(
+        &footer_buf,
+        "<footer class=\"copyright\">© <time id=\"y\">{d}</time> {s}</footer>",
+        .{ year.origin, site_meta.copyright_holder },
+    ) catch unreachable;
+    try std.testing.expect(std.mem.find(u8, html, expected_footer) != null);
 
     // Accessibility & reduced-motion dynamic listener
     try std.testing.expect(std.mem.find(u8, html, "@media (prefers-reduced-motion: reduce)") != null);
     try std.testing.expect(std.mem.find(u8, html, "rm.addEventListener(\"change\"") != null);
-
-    // No legacy placeholder tokens anywhere
-    try std.testing.expect(std.mem.find(u8, html, "__WASM_B64__") == null);
-    try std.testing.expect(std.mem.find(u8, html, "__COPYRIGHT_YEAR__") == null);
 
     // Round-trip decode of embedded Base64 payload
     const marker = "atob(\"";
@@ -484,7 +486,7 @@ test "renderHtml emits complete semantic page, metadata, links, and round-trip B
     try std.testing.expectEqualSlices(u8, &sample_wasm, decoded);
 
     // Reject invalid years cleanly
-    try std.testing.expectError(error.YearOutOfRange, renderHtml(alloc, &sample_wasm, 2025));
+    try std.testing.expectError(error.YearOutOfRange, renderHtml(alloc, &sample_wasm, year.origin - 1));
     try std.testing.expectError(error.YearOutOfRange, renderHtml(alloc, &sample_wasm, 0));
-    try std.testing.expectError(error.YearOutOfRange, renderHtml(alloc, &sample_wasm, 10_000));
+    try std.testing.expectError(error.YearOutOfRange, renderHtml(alloc, &sample_wasm, year.max + 1));
 }

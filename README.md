@@ -31,8 +31,8 @@ This project replaces heavy frontend toolchains with low-level software renderin
 * **Unified Packaging (`build.zig` + `tools/`):** Compiles `demo.wasm` inside `.zig-cache/`, enforces strict ABI & `--stack-first` invariants (0 imports, 6 exports, 5 memory pages, active-only `Data` segments with `offset >= 16384`, single mutable `Global[0] == 16384`), resolves the copyright year deterministically (`-Dyear=YYYY` → `SOURCE_DATE_EPOCH` → host UTC clock, plus a monotonic `<time id="y">` runtime guard), and streams Base64 directly into `./index.html`.
 * **Test & Fuzz Suite (`tests/` + `tools/`):**
   * **Multi-mode matrix (`Debug`, `ReleaseSafe`, `ReleaseFast`):** 25+ `comptime` math/layout proofs, shared Zig SoA reflection float-finiteness audits (`tests/helpers.zig`), 21 layer checkpoints (11 Sunset Coast + 10 Aurora Alpine), 12 full golden frames (including portrait `390×844` and shooting star), and a 150-tick interactive simulation.
-  * **Host toolchain unit tests:** Wasm ABI auditor (`tools/package.zig`), typed HTML generator & Base64 round-trip (`tools/page.zig`), and Gregorian copyright year resolution (`tools/year.zig`).
-  * **Coverage-guided fuzzing (`std.testing.fuzz` + `std.testing.Smith` in `ReleaseSafe`):** 3 targets covering `resize`, hostile `NaN`/`±Inf` engine input & rendering, and malformed Wasm binaries / page rendering / epoch math.
+  * **Host toolchain unit tests:** Wasm ABI auditor (`tools/package.zig`), typed HTML generator & Base64 round-trip (`tools/page.zig`), and copyright year resolution (`tools/year.zig`).
+  * **Coverage-guided fuzzing (`std.testing.fuzz` + `std.testing.Smith` in `ReleaseSafe`):** 3 targets covering `resize`, hostile `NaN`/`±Inf` engine input & rendering, and malformed Wasm binaries / page rendering.
 
 ## Project Structure
 
@@ -54,7 +54,7 @@ This project replaces heavy frontend toolchains with low-level software renderin
 ├── tests/
 │   ├── helpers.zig          # Shared Zig SoA comptime reflection float-finiteness auditor
 │   ├── golden_tests.zig     # Comptime proofs, reflection audits, 21+12+150-tick bit-exact suite
-│   └── fuzz_tests.zig       # Coverage-guided fuzz targets (resize, engine, wasm/page/year)
+│   └── fuzz_tests.zig       # Coverage-guided fuzz targets (resize, engine, wasm/page)
 ├── tools/
 │   ├── package.zig          # Wasm Core 1.0 ABI auditor and CLI packager/checker
 │   ├── page.zig             # Typed Zig HTML/CSS/Wasm-bridge generator with direct Base64 streaming
@@ -72,7 +72,7 @@ This project replaces heavy frontend toolchains with low-level software renderin
 | Command | Purpose |
 | :--- | :--- |
 | `zig build` | Compile `demo.wasm`, audit ABI, and update repo-root `index.html` (no `zig-out/`) |
-| `zig build -Dyear=2027` | Reproducible build with explicit copyright year (also honors `SOURCE_DATE_EPOCH`) |
+| `zig build -Dyear=YYYY` | Reproducible build with explicit copyright year (also honors `SOURCE_DATE_EPOCH`) |
 | `zig build check` | Verify repo-root `index.html` matches the audited build byte-for-byte |
 | `zig build audit` | Print detailed Wasm ABI & section size breakdown without writing files |
 | `zig build test-all` | Run full test matrix (`Debug`, `ReleaseSafe`, `ReleaseFast`, tools, fuzz smoke) |
