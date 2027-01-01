@@ -1,14 +1,15 @@
-//! Build graph for asnadc.com v4.0.0 (Zig 0.18, zero external dependencies).
+//! Build graph for asnadc.com (Zig, zero external dependencies).
 //!
 //! Main commands:
-//!   zig build             -> compiles demo.wasm, audits ABI, packages zig-out/index.html & zig-out/demo.wasm
-//!   zig build audit       -> compiles demo.wasm and prints detailed Wasm ABI & size breakdown
-//!   zig build update      -> updates repo-root index.html from the freshly audited build
-//!   zig build test        -> runs bit-exact golden tests, packager tests, and fuzz smoke tests
-//!   zig build test-all    -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager + fuzz smoke tests
+//!   zig build [-Dyear=YYYY]       -> compiles demo.wasm, audits ABI, generates repo-root index.html (no zig-out/)
+//!   zig build check [-Dyear=YYYY] -> verifies repo-root index.html matches the audited build byte-for-byte
+//!   zig build audit               -> compiles demo.wasm and prints detailed Wasm ABI & size breakdown
+//!   zig build emit-wasm           -> exports raw demo.wasm to zig-out/demo.wasm for manual inspection
+//!   zig build test                -> runs bit-exact golden tests, packager/page/year tests, and fuzz smoke tests
+//!   zig build test-all            -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager + fuzz smoke tests
 //!   zig build fuzz [-Dfuzz-filter=resize|engine|wasm] --fuzz=50000 -> coverage-guided fuzzing
-//!   zig build fmt-check   -> verifies Zig formatting across build.zig, src/, tests/, and tools/
-//!   zig build -Dbackend=llvm|self_hosted|auto -Dlto=full|thin|none -> benchmark codegen/LTO
+//!   zig build fmt-check           -> verifies Zig formatting across build.zig, src/, tests/, and tools/
+//!   zig build -Dbackend=llvm|self_hosted|auto [-Dlto=full|thin|none] audit -> benchmark codegen/LTO
 
 const std = @import("std");
 
@@ -40,11 +41,21 @@ pub fn build(b: *std.Build) void {
         "Optimize mode for wasm32-freestanding binary (default: small)",
     ) orelse .small;
 
-    const wasm_lto = b.option(
+    const wasm_lto_opt = b.option(
         LtoOption,
         "lto",
-        "LTO mode for LLVM wasm32 builds: full (default), thin, or none",
-    ) orelse .full;
+        "LTO mode for -Dbackend=llvm wasm32 builds: full (default), thin, or none",
+    );
+    if (wasm_backend != .llvm and wasm_lto_opt != null) {
+        @panic("-Dlto is only supported with -Dbackend=llvm");
+    }
+    const wasm_lto = wasm_lto_opt orelse .full;
+
+    const copyright_year = b.option(
+        []const u8,
+        "year",
+        "Optional 4-digit copyright year override (default: SOURCE_DATE_EPOCH or current UTC year)",
+    );
 
     const fuzz_optimize = b.option(
         std.builtin.Optimize,
@@ -117,20 +128,34 @@ pub fn build(b: *std.Build) void {
         .root_module = pkg_mod,
     });
 
-    // Package step: audits demo.wasm ABI and emits zig-out/index.html + zig-out/wasm-audit.txt
+    // Default `zig build` step: audits demo.wasm ABI and generates repo-root index.html directly.
+    // Intermediate artifacts stay inside .zig-cache/ so no duplicate files are emitted in zig-out/.
     const pkg_run = b.addRunArtifact(pkg_exe);
+    if (copyright_year) |y| {
+        pkg_run.addArg(b.fmt("--year={s}", .{y}));
+    } else {
+        // Without an explicit -Dyear, re-evaluate host clock / SOURCE_DATE_EPOCH on each build.
+        pkg_run.has_side_effects = true;
+    }
     pkg_run.addFileArg(wasm_bin);
-    pkg_run.addFileArg(b.path("template.html"));
     const gen_html = pkg_run.addOutputFileArg("index.html");
-    const gen_audit = pkg_run.addOutputFileArg("wasm-audit.txt");
 
-    const install_wasm = b.addInstallFile(wasm_bin, "demo.wasm");
-    const install_html = b.addInstallFile(gen_html, "index.html");
-    const install_audit = b.addInstallFile(gen_audit, "wasm-audit.txt");
+    const update_files = b.addUpdateSourceFiles();
+    update_files.addCopyFileToSource(gen_html, "index.html");
+    b.getInstallStep().dependOn(&update_files.step);
 
-    b.getInstallStep().dependOn(&install_wasm.step);
-    b.getInstallStep().dependOn(&install_html.step);
-    b.getInstallStep().dependOn(&install_audit.step);
+    // Explicit `zig build check` step: verifies repo-root index.html matches the audited build byte-for-byte.
+    const check_run = b.addRunArtifact(pkg_exe);
+    check_run.addArg("--check");
+    if (copyright_year) |y| {
+        check_run.addArg(b.fmt("--year={s}", .{y}));
+    } else {
+        check_run.has_side_effects = true;
+    }
+    check_run.addFileArg(wasm_bin);
+    check_run.addFileArg(b.path("index.html"));
+    const check_step = b.step("check", "Verify repo-root index.html matches the audited build byte-for-byte");
+    check_step.dependOn(&check_run.step);
 
     // Explicit `zig build audit` step: always prints binary size & ABI breakdown to stdout.
     const audit_run = b.addRunArtifact(pkg_exe);
@@ -140,13 +165,10 @@ pub fn build(b: *std.Build) void {
     const audit_step = b.step("audit", "Audit demo.wasm ABI invariants and print size breakdown");
     audit_step.dependOn(&audit_run.step);
 
-    // Explicit `zig build update` step: updates tracked repo-root index.html cleanly.
-    const update_files = b.addUpdateSourceFiles();
-    update_files.addCopyFileToSource(gen_html, "index.html");
-    const update_step = b.step("update", "Build, audit, and update repo-root index.html");
-    update_step.dependOn(&update_files.step);
-    update_step.dependOn(&install_wasm.step);
-    update_step.dependOn(&install_audit.step);
+    // Opt-in `zig build emit-wasm` step: exports raw demo.wasm into zig-out/demo.wasm for manual inspection.
+    const emit_wasm = b.addInstallFile(wasm_bin, "demo.wasm");
+    const emit_wasm_step = b.step("emit-wasm", "Export raw demo.wasm into zig-out/demo.wasm for manual inspection");
+    emit_wasm_step.dependOn(&emit_wasm.step);
 
     // ------------------------------------------------------------------------
     // 3. Host test suites (golden bit-exact tests + packager + fuzz targets)

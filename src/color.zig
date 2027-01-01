@@ -141,7 +141,7 @@ pub inline fn lerpColor(a: ColorF, b: ColorF, t: f32) ColorF {
     };
 }
 
-/// Bit-packed 32-bit little-endian ABGR pixel (0xFFBBGGRR), using Zig 0.18
+/// Bit-packed 32-bit little-endian ABGR pixel (0xFFBBGGRR), using
 /// `bitpack struct(u32)` and `@backingInt` / `@fromBackingInt` conversions.
 pub const Abgr = bitpack struct(u32) {
     r: u8 = 0,

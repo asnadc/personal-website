@@ -1,4 +1,4 @@
-//! Native Zig 0.18 coverage-guided fuzz tests (`std.testing.fuzz` + `std.testing.Smith`)
+//! Native Zig coverage-guided fuzz tests (`std.testing.fuzz` + `std.testing.Smith`)
 //! for framebuffer resize, full engine input/rendering finiteness, and the Wasm ABI auditor/packager.
 //!
 //! Run smoke pass:
@@ -9,21 +9,7 @@
 const std = @import("std");
 const pw = @import("pw");
 const pkg = @import("pkg");
-
-/// Zig 0.18 SoA reflection auditor: recursively verifies every f32 field is finite.
-fn auditFiniteFloats(obj: anytype) !void {
-    const T = @TypeOf(obj);
-    const info = @typeInfo(T).@"struct";
-    inline for (info.field_names, info.field_types) |field_name, FieldT| {
-        if (FieldT == f32) {
-            if (!pw.math.isFinite(@field(obj, field_name))) {
-                return error.NonFiniteFloatField;
-            }
-        } else if (@typeInfo(FieldT) == .@"struct") {
-            try auditFiniteFloats(@field(obj, field_name));
-        }
-    }
-}
+const helpers = @import("helpers.zig");
 
 fn fuzzResizeInvariants(_: void, smith: *std.testing.Smith) !void {
     var storage: pw.fb.FramebufferStorage = .{};
@@ -104,7 +90,7 @@ fn fuzzEngineInputAndRender(_: void, smith: *std.testing.Smith) !void {
         }
 
         // Simulation state must remain finite and bounded after every operation.
-        try auditFiniteFloats(eng.sim);
+        try std.testing.expectEqual(@as(usize, 11), try helpers.auditFiniteFloats(eng.sim));
         try std.testing.expect(eng.sim.steer >= -1.0 and eng.sim.steer <= 1.0);
         try std.testing.expect(eng.sim.throttle >= -1.0 and eng.sim.throttle <= 1.0);
         try std.testing.expect(eng.sim.elapsed >= 0.0 and eng.sim.journey_t >= 0.0);
@@ -121,7 +107,7 @@ fn fuzzEngineInputAndRender(_: void, smith: *std.testing.Smith) !void {
         eng.sim.steer,
         eng.sim.throttle,
     );
-    try auditFiniteFloats(ctx);
+    try std.testing.expectEqual(@as(usize, 17), try helpers.auditFiniteFloats(ctx));
 }
 
 test "fuzz engine input state and render finiteness" {
@@ -142,14 +128,24 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
         try std.testing.expect(stats.min_data_offset >= stats.stack_ptr);
     } else |_| {}
 
-    var tpl_buf: [1024]u8 = undefined;
-    const tpl_data = tpl_buf[0..smith.slice(&tpl_buf)];
-    const sample_wasm = wasm_data[0..@min(wasm_data.len, 64)];
+    const sample_wasm = wasm_data[0..@min(wasm_data.len, 256)];
+    const fuzz_year = smith.value(u16);
 
-    if (pkg.packageHtml(alloc, sample_wasm, tpl_data)) |html| {
+    if (pkg.page.renderHtml(alloc, sample_wasm, fuzz_year)) |html| {
         defer alloc.free(html);
-        // Output must never retain the raw placeholder after injection.
-        try std.testing.expect(std.mem.find(u8, html, "__WASM_B64__") == null);
+        try std.testing.expect(fuzz_year >= pkg.year.min_year and fuzz_year <= pkg.year.max_year);
+        try std.testing.expect(std.mem.startsWith(u8, html, "<!doctype html>\n"));
+        try std.testing.expect(std.mem.endsWith(u8, html, "</html>\n"));
+        var year_tag_buf: [26]u8 = undefined;
+        const year_tag = std.fmt.bufPrint(&year_tag_buf, "<time id=\"y\">{d}</time>", .{fuzz_year}) catch unreachable;
+        try std.testing.expect(std.mem.find(u8, html, year_tag) != null);
+    } else |err| {
+        try std.testing.expectEqual(error.YearOutOfRange, err);
+    }
+
+    const fuzz_epoch = smith.value(i64);
+    if (pkg.year.utcYearFromEpochSeconds(fuzz_epoch)) |yr| {
+        try std.testing.expect(yr >= 1970 and yr <= pkg.year.max_year);
     } else |_| {}
 }
 

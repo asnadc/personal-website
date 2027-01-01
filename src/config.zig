@@ -1,5 +1,5 @@
 //! Freestanding-safe core configuration and compile-time invariants
-//! for the asnadc.com procedural Wasm engine (v4.0.0).
+//! for the asnadc.com procedural Wasm engine.
 
 const builtin = @import("builtin");
 
