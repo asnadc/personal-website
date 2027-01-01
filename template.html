@@ -201,11 +201,15 @@
         >
       </p>
 
-      <footer class="copyright">© 2027 Andrea Sacco (asnadc)</footer>
+      <footer class="copyright">© <time id="y">__COPYRIGHT_YEAR__</time> Andrea Sacco (asnadc)</footer>
     </main>
 
     <script>
       (async () => {
+        const y = document.getElementById("y");
+        const cy = new Date().getFullYear();
+        if (y && cy > +y.textContent) y.textContent = cy;
+
         if (
           /bot|lighthouse|crawl|spider/i.test(navigator.userAgent) ||
           matchMedia("(prefers-reduced-motion: reduce)").matches ||

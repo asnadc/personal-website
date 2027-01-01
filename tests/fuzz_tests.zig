@@ -132,10 +132,18 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
     const tpl_data = tpl_buf[0..smith.slice(&tpl_buf)];
     const sample_wasm = wasm_data[0..@min(wasm_data.len, 64)];
 
-    if (pkg.packageHtml(alloc, sample_wasm, tpl_data)) |html| {
+    const fuzz_year = smith.value(u16);
+    if (pkg.packageHtml(alloc, sample_wasm, tpl_data, fuzz_year)) |html| {
         defer alloc.free(html);
-        // Output must never retain the raw placeholder after injection.
+        try std.testing.expect(fuzz_year >= pkg.year.min_year and fuzz_year <= pkg.year.max_year);
+        // Output must never retain raw placeholders after injection.
         try std.testing.expect(std.mem.find(u8, html, "__WASM_B64__") == null);
+        try std.testing.expect(std.mem.find(u8, html, "__COPYRIGHT_YEAR__") == null);
+    } else |_| {}
+
+    const fuzz_epoch = smith.value(i64);
+    if (pkg.year.utcYearFromEpochSeconds(fuzz_epoch)) |yr| {
+        try std.testing.expect(yr >= 1970 and yr <= pkg.year.max_year);
     } else |_| {}
 }
 
