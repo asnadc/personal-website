@@ -10,6 +10,7 @@
 const std = @import("std");
 
 pub const expected_stack_size: i32 = 16 * 1024;
+pub const expected_mem_pages: u32 = 5;
 
 pub const AuditStats = struct {
     total_bytes: usize,
@@ -40,6 +41,7 @@ pub const AuditError = error{
     TruncatedGlobalSection,
     InvalidStackPointerGlobal,
     TruncatedDataSection,
+    UnsupportedDataSegmentMode,
     DataOverlapsStack,
     TruncatedExportName,
     TruncatedExportDesc,
@@ -173,11 +175,14 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
                 if (flags != 0 and flags != 1) return error.UnsupportedMemoryFlags;
                 stats.mem_pages = try cur.readUleb32(sec_end);
                 if (flags == 1) {
-                    _ = try cur.readUleb32(sec_end);
+                    const max_pages = try cur.readUleb32(sec_end);
+                    if (max_pages != expected_mem_pages) return error.UnexpectedMemoryPages;
                 }
+                if (cur.pos != sec_end) return error.TruncatedMemorySection;
                 mem_seen += 1;
             },
             6 => {
+                if (stack_global_seen) return error.InvalidStackPointerGlobal;
                 const gcnt = try cur.readUleb32(sec_end);
                 if (gcnt < 1) return error.InvalidStackPointerGlobal;
                 const valtype = cur.readByte(sec_end) orelse return error.TruncatedGlobalSection;
@@ -217,23 +222,21 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
             10 => stats.code_bytes += slen,
             11 => {
                 const seg_cnt = try cur.readUleb32(sec_end);
-                stats.data_segments = seg_cnt;
+                stats.data_segments = std.math.add(u32, stats.data_segments, seg_cnt) catch return error.TruncatedDataSection;
                 stats.data_bytes += slen;
                 for (0..seg_cnt) |_| {
                     const mode = try cur.readUleb32(sec_end);
-                    if (mode == 0) {
-                        const offset = try cur.readI32ConstExpr(sec_end);
-                        if (offset < stats.min_data_offset) {
-                            stats.min_data_offset = offset;
-                        }
-                        const dlen = try cur.readUleb32(sec_end);
-                        const d_end = std.math.add(usize, cur.pos, dlen) catch return error.TruncatedDataSection;
-                        if (d_end > sec_end) return error.TruncatedDataSection;
-                        cur.pos = d_end;
-                    } else {
-                        break;
+                    if (mode != 0) return error.UnsupportedDataSegmentMode;
+                    const offset = try cur.readI32ConstExpr(sec_end);
+                    if (offset < stats.min_data_offset) {
+                        stats.min_data_offset = offset;
                     }
+                    const dlen = try cur.readUleb32(sec_end);
+                    const d_end = std.math.add(usize, cur.pos, dlen) catch return error.TruncatedDataSection;
+                    if (d_end > sec_end) return error.TruncatedDataSection;
+                    cur.pos = d_end;
                 }
+                if (cur.pos != sec_end) return error.TruncatedDataSection;
             },
             else => {},
         }
@@ -244,7 +247,7 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
     const full_mask: u8 = (@as(u8, 1) << expected_exports.len) - 1;
     if (stats.export_count != expected_exports.len) return error.ExportCountMismatch;
     if (found_mask != full_mask) return error.MissingExport;
-    if (mem_seen != 1 or stats.mem_pages != 5) return error.UnexpectedMemoryPages;
+    if (mem_seen != 1 or stats.mem_pages != expected_mem_pages) return error.UnexpectedMemoryPages;
     if (!stack_global_seen or stats.stack_ptr != expected_stack_size) return error.InvalidStackPointerGlobal;
     if (stats.data_segments > 0 and stats.min_data_offset < stats.stack_ptr) return error.DataOverlapsStack;
 
@@ -408,10 +411,13 @@ fn appendSection(alloc: std.mem.Allocator, out: *std.ArrayList(u8), id: u8, payl
 
 const SyntheticOpts = struct {
     mem_pages: u8 = 5,
+    mem_max_pages: ?u8 = null,
     include_import: bool = false,
     extra_export: bool = false,
     bad_stack_ptr: bool = false,
+    duplicate_global: bool = false,
     data_in_stack: bool = false,
+    passive_then_bad_data: bool = false,
 };
 
 fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
@@ -424,12 +430,19 @@ fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
     }
     // Function section: 5 functions
     try appendSection(alloc, &buf, 3, &.{ 0x05, 0x00, 0x00, 0x00, 0x00, 0x00 });
-    // Memory section: 1 memory, flags=0, min=mem_pages
-    try appendSection(alloc, &buf, 5, &.{ 0x01, 0x00, opts.mem_pages });
+    // Memory section: 1 memory, min=mem_pages, optional max=mem_max_pages
+    if (opts.mem_max_pages) |max_p| {
+        try appendSection(alloc, &buf, 5, &.{ 0x01, 0x01, opts.mem_pages, max_p });
+    } else {
+        try appendSection(alloc, &buf, 5, &.{ 0x01, 0x00, opts.mem_pages });
+    }
     // Global section: 1 mutable i32 = 16384 (or 8192 if bad_stack_ptr)
     if (opts.bad_stack_ptr) {
         try appendSection(alloc, &buf, 6, &.{ 0x01, 0x7F, 0x01, 0x41, 0x80, 0x40, 0x0B });
     } else {
+        try appendSection(alloc, &buf, 6, &.{ 0x01, 0x7F, 0x01, 0x41, 0x80, 0x80, 0x01, 0x0B });
+    }
+    if (opts.duplicate_global) {
         try appendSection(alloc, &buf, 6, &.{ 0x01, 0x7F, 0x01, 0x41, 0x80, 0x80, 0x01, 0x0B });
     }
 
@@ -452,9 +465,12 @@ fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
     }
     try appendSection(alloc, &buf, 7, exp.items);
 
-    // Code & Data sections (Data starts at 16384 unless data_in_stack puts it at 1024)
+    // Code & Data sections (Data starts at 16384 unless testing violations)
     try appendSection(alloc, &buf, 10, &.{ 0x05, 0x02, 0x00, 0x0B });
-    if (opts.data_in_stack) {
+    if (opts.passive_then_bad_data) {
+        const passive_and_bad = [_]u8{ 0x02, 0x01, 0x01, 0x2A, 0x00, 0x41, 0x80, 0x08, 0x0B, 0x01, 0x2A };
+        try appendSection(alloc, &buf, 11, &passive_and_bad);
+    } else if (opts.data_in_stack) {
         try appendSection(alloc, &buf, 11, &.{ 0x01, 0x00, 0x41, 0x80, 0x08, 0x0B, 0x01, 0x2A });
     } else {
         try appendSection(alloc, &buf, 11, &.{ 0x01, 0x00, 0x41, 0x80, 0x80, 0x01, 0x0B, 0x01, 0x2A });
@@ -496,6 +512,22 @@ test "auditWasm accepts valid stack-first ABI and rejects violations" {
     const bad_data = try buildSyntheticWasm(alloc, .{ .data_in_stack = true });
     defer alloc.free(bad_data);
     try std.testing.expectError(error.DataOverlapsStack, auditWasm(bad_data));
+
+    const bounded_ok = try buildSyntheticWasm(alloc, .{ .mem_max_pages = 5 });
+    defer alloc.free(bounded_ok);
+    try std.testing.expectEqual(@as(u32, 5), (try auditWasm(bounded_ok)).mem_pages);
+
+    const bounded_bad = try buildSyntheticWasm(alloc, .{ .mem_max_pages = 6 });
+    defer alloc.free(bounded_bad);
+    try std.testing.expectError(error.UnexpectedMemoryPages, auditWasm(bounded_bad));
+
+    const dup_global = try buildSyntheticWasm(alloc, .{ .duplicate_global = true });
+    defer alloc.free(dup_global);
+    try std.testing.expectError(error.InvalidStackPointerGlobal, auditWasm(dup_global));
+
+    const passive_bypass = try buildSyntheticWasm(alloc, .{ .passive_then_bad_data = true });
+    defer alloc.free(passive_bypass);
+    try std.testing.expectError(error.UnsupportedDataSegmentMode, auditWasm(passive_bypass));
 
     try std.testing.expectError(error.TooSmall, auditWasm("abc"));
     try std.testing.expectError(error.InvalidMagicOrVersion, auditWasm("notwasm!"));

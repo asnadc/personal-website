@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const pw = @import("pw");
+const helpers = @import("helpers.zig");
 
 inline fn fbits(x: f32) u32 {
     return @bitCast(x);
@@ -18,26 +19,6 @@ fn fnv1aFb(fb: *const pw.fb.Framebuffer) u64 {
         }
     }
     return h;
-}
-
-/// Zig 0.17+/0.18 SoA reflection auditor: recursively verifies every f32 field is finite.
-fn auditFiniteFloats(obj: anytype) !usize {
-    const T = @TypeOf(obj);
-    const info = @typeInfo(T).@"struct";
-    var float_fields: usize = 0;
-
-    inline for (info.field_names, info.field_types) |field_name, FieldT| {
-        if (FieldT == f32) {
-            const val = @field(obj, field_name);
-            if (!pw.math.isFinite(val)) {
-                return error.NonFiniteFloatField;
-            }
-            float_fields += 1;
-        } else if (@typeInfo(FieldT) == .@"struct") {
-            float_fields += try auditFiniteFloats(@field(obj, field_name));
-        }
-    }
-    return float_fields;
 }
 
 /// Zig 0.17+/0.18 SoA reflection helper for enum tag count.
@@ -231,7 +212,7 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
         try std.testing.expectEqual(@as(u32, 0x4055_36A6), fbits(sim.journey_t));
         try std.testing.expectEqual(@as(u32, 0x3E6B_9F6C), fbits(sim.steer));
         try std.testing.expectEqual(@as(u32, 0x3EAB_5680), fbits(sim.throttle));
-        try std.testing.expectEqual(@as(usize, 11), try auditFiniteFloats(sim));
+        try std.testing.expectEqual(@as(usize, 11), try helpers.auditFiniteFloats(sim));
     }
 
     {
@@ -246,7 +227,7 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
         try std.testing.expect(pw.math.isFinite(sim.steer) and pw.math.isFinite(sim.throttle));
         sim.onPtr(0, 2, nan_v, 10.0, 320.0, 180.0);
         try std.testing.expect(pw.math.isFinite(sim.steer));
-        try std.testing.expectEqual(@as(usize, 11), try auditFiniteFloats(sim));
+        try std.testing.expectEqual(@as(usize, 11), try helpers.auditFiniteFloats(sim));
     }
 
     var step: i32 = -5;
@@ -266,7 +247,7 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
     try std.testing.expectEqual(@as(u32, 0x401D_D9BA), fbits(trans.curve_drift));
     try std.testing.expectEqual(@as(u32, 0x435F_AAFE), fbits(trans.sun_x));
     try std.testing.expect(trans.fog.eql(.{ .r = 31, .g = 40, .b = 72 }));
-    try std.testing.expectEqual(@as(usize, 17), try auditFiniteFloats(trans));
+    try std.testing.expectEqual(@as(usize, 17), try helpers.auditFiniteFloats(trans));
 
     const portrait = pw.scene.FrameCtx.make(162, 352, 20.0, 20.0, 0.3, 0.4);
     try std.testing.expectEqual(@as(i32, 203), portrait.horizon);
@@ -279,7 +260,7 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
     try std.testing.expectEqual(@as(u32, 0x4004_F073), fbits(portrait.curve_drift));
     try std.testing.expectEqual(@as(u32, 0x42E4_6F2E), fbits(portrait.sun_x));
     try std.testing.expect(portrait.fog.eql(.{ .r = 54, .g = 34, .b = 68 }));
-    try std.testing.expectEqual(@as(usize, 17), try auditFiniteFloats(portrait));
+    try std.testing.expectEqual(@as(usize, 17), try helpers.auditFiniteFloats(portrait));
 }
 
 // ============================================================================
@@ -379,7 +360,7 @@ test "12 full golden frames bit-exact" {
         var fb = pw.fb.Framebuffer.init(&storage.pixels);
         _ = fb.resize(s.vw, s.vh);
         const c = pw.scene.FrameCtx.make(fb.width(), fb.height(), s.t, s.jt, s.steer, s.thr);
-        try std.testing.expectEqual(@as(usize, 17), try auditFiniteFloats(c));
+        try std.testing.expectEqual(@as(usize, 17), try helpers.auditFiniteFloats(c));
         pw.layers.renderJourney(&c, &fb);
         try expectFbHash(&fb, s.expected);
     }
@@ -409,7 +390,7 @@ test "full engine 150-tick simulation and unresized birth state" {
 
         try std.testing.expectEqual(@as(i32, 135), rendered);
         try expectFbHash(&eng.fb, 0xB407_148E_08E4_6F43);
-        try std.testing.expectEqual(@as(usize, 11), try auditFiniteFloats(eng.sim));
+        try std.testing.expectEqual(@as(usize, 11), try helpers.auditFiniteFloats(eng.sim));
     }
 
     // Engine valid from birth without prior resize() (no ensure_dims() needed)

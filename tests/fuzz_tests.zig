@@ -9,21 +9,7 @@
 const std = @import("std");
 const pw = @import("pw");
 const pkg = @import("pkg");
-
-/// Zig 0.18 SoA reflection auditor: recursively verifies every f32 field is finite.
-fn auditFiniteFloats(obj: anytype) !void {
-    const T = @TypeOf(obj);
-    const info = @typeInfo(T).@"struct";
-    inline for (info.field_names, info.field_types) |field_name, FieldT| {
-        if (FieldT == f32) {
-            if (!pw.math.isFinite(@field(obj, field_name))) {
-                return error.NonFiniteFloatField;
-            }
-        } else if (@typeInfo(FieldT) == .@"struct") {
-            try auditFiniteFloats(@field(obj, field_name));
-        }
-    }
-}
+const helpers = @import("helpers.zig");
 
 fn fuzzResizeInvariants(_: void, smith: *std.testing.Smith) !void {
     var storage: pw.fb.FramebufferStorage = .{};
@@ -104,7 +90,7 @@ fn fuzzEngineInputAndRender(_: void, smith: *std.testing.Smith) !void {
         }
 
         // Simulation state must remain finite and bounded after every operation.
-        try auditFiniteFloats(eng.sim);
+        try std.testing.expectEqual(@as(usize, 11), try helpers.auditFiniteFloats(eng.sim));
         try std.testing.expect(eng.sim.steer >= -1.0 and eng.sim.steer <= 1.0);
         try std.testing.expect(eng.sim.throttle >= -1.0 and eng.sim.throttle <= 1.0);
         try std.testing.expect(eng.sim.elapsed >= 0.0 and eng.sim.journey_t >= 0.0);
@@ -121,7 +107,7 @@ fn fuzzEngineInputAndRender(_: void, smith: *std.testing.Smith) !void {
         eng.sim.steer,
         eng.sim.throttle,
     );
-    try auditFiniteFloats(ctx);
+    try std.testing.expectEqual(@as(usize, 17), try helpers.auditFiniteFloats(ctx));
 }
 
 test "fuzz engine input state and render finiteness" {
