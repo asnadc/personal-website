@@ -131,12 +131,7 @@ pub fn build(b: *std.Build) void {
     // Default `zig build` step: audits demo.wasm ABI and generates repo-root index.html directly.
     // Intermediate artifacts stay inside .zig-cache/ so no duplicate files are emitted in zig-out/.
     const pkg_run = b.addRunArtifact(pkg_exe);
-    if (copyright_year) |y| {
-        pkg_run.addArg(b.fmt("--year={s}", .{y}));
-    } else {
-        // Without an explicit -Dyear, re-evaluate host clock / SOURCE_DATE_EPOCH on each build.
-        pkg_run.has_side_effects = true;
-    }
+    applyYearArg(b, pkg_run, copyright_year);
     pkg_run.addFileArg(wasm_bin);
     const gen_html = pkg_run.addOutputFileArg("index.html");
 
@@ -147,11 +142,7 @@ pub fn build(b: *std.Build) void {
     // Explicit `zig build check` step: verifies repo-root index.html matches the audited build byte-for-byte.
     const check_run = b.addRunArtifact(pkg_exe);
     check_run.addArg("--check");
-    if (copyright_year) |y| {
-        check_run.addArg(b.fmt("--year={s}", .{y}));
-    } else {
-        check_run.has_side_effects = true;
-    }
+    applyYearArg(b, check_run, copyright_year);
     check_run.addFileArg(wasm_bin);
     check_run.addFileArg(b.path("index.html"));
     const check_step = b.step("check", "Verify repo-root index.html matches the audited build byte-for-byte");
@@ -191,9 +182,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_fuzz_smoke.step);
 
     // Dedicated fuzz step: run with `zig build fuzz [-Dfuzz-filter=...] --fuzz=50000`.
-    const fuzz_filters: []const []const u8 = if (fuzz_filter) |f| &.{f} else &.{};
-    const run_fuzz = if (fuzz_filter != null)
-        addFuzzTests(b, host_target, fuzz_optimize, fuzz_filters)
+    const run_fuzz = if (fuzz_filter) |f|
+        addFuzzTests(b, host_target, fuzz_optimize, &.{f})
     else
         run_fuzz_smoke;
     const fuzz_step = b.step("fuzz", "Run coverage-guided fuzz tests (use with --fuzz=50000)");
@@ -202,7 +192,7 @@ pub fn build(b: *std.Build) void {
     // `zig build test-all`: full matrix across Debug, ReleaseSafe, and ReleaseFast + packager + fuzz smoke.
     const test_all_step = b.step("test-all", "Run golden tests in Debug, ReleaseSafe, and ReleaseFast + packager & fuzz smoke tests");
     inline for ([_]std.builtin.Optimize{ .debug, .safe, .fast }) |opt| {
-        const run_mode = addGoldenTests(b, host_target, opt);
+        const run_mode = if (opt == host_optimize) run_golden else addGoldenTests(b, host_target, opt);
         test_all_step.dependOn(&run_mode.step);
     }
     test_all_step.dependOn(&run_pkg_tests.step);
@@ -223,6 +213,19 @@ pub fn build(b: *std.Build) void {
     });
     const fmt_step = b.step("fmt-check", "Check Zig source formatting across the repository");
     fmt_step.dependOn(&fmt_check.step);
+}
+
+fn applyYearArg(
+    b: *std.Build,
+    run: *std.Build.Step.Run,
+    copyright_year: ?[]const u8,
+) void {
+    if (copyright_year) |y| {
+        run.addArg(b.fmt("--year={s}", .{y}));
+    } else {
+        // Without an explicit -Dyear, re-evaluate host clock / SOURCE_DATE_EPOCH on each build.
+        run.has_side_effects = true;
+    }
 }
 
 fn addGoldenTests(
