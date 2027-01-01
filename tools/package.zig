@@ -1,16 +1,15 @@
 //! Zero-dependency Wasm Core 1.0 binary ABI auditor and HTML packager.
-//! Enforces: 0 Imports, exact 6 Exports, 5 fixed linear memory pages (320 KiB),
-//! and stack-first memory layout (16 KiB stack below all active Data segments),
+//! Enforces: 0 Imports, exact 6 Exports, fixed linear memory page count,
+//! and stack-first memory layout (bounded stack below all active Data segments),
 //! then renders the self-contained index.html directly via `tools/page.zig`.
 //!
 //! Usage:
-//!   package [--year=YYYY] <demo.wasm> <out.html>
+//!   package <demo.wasm> <out.html>
 //!   package --audit-only <demo.wasm>
-//!   package --check [--year=YYYY] <demo.wasm> <existing.html>
+//!   package --check <demo.wasm> <existing.html>
 
 const std = @import("std");
 pub const page = @import("page.zig");
-pub const year = @import("year.zig");
 
 pub const expected_stack_size: i32 = 16 * 1024;
 pub const expected_mem_pages: u32 = 5;
@@ -257,41 +256,8 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
     return stats;
 }
 
-pub const CheckError = error{
-    BundleOutOfDate,
-};
-
-/// Verify that an existing packaged HTML bundle on disk matches the freshly built output byte-for-byte.
-pub fn verifyBundleMatches(existing_html: []const u8, expected_html: []const u8) CheckError!void {
-    if (!std.mem.eql(u8, existing_html, expected_html)) {
-        return error.BundleOutOfDate;
-    }
-}
-
-pub fn formatAuditReport(alloc: std.mem.Allocator, stats: AuditStats, html_bytes: ?usize) ![]u8 {
+pub fn formatAuditReport(alloc: std.mem.Allocator, stats: AuditStats) ![]u8 {
     const kib = @as(f64, @floatFromInt(stats.total_bytes)) / 1024.0;
-    if (html_bytes) |hb| {
-        const hkib = @as(f64, @floatFromInt(hb)) / 1024.0;
-        return alloc.print(
-            "Wasm audit OK: {d} B ({d:.2} KiB), {d} funcs, Code={d} B, Data={d} B ({d} segs, off>={d}), stack={d} B, Table={d} B, Custom={d} B, mem={d} pages\n" ++
-                "HTML bundle OK: {d} B ({d:.2} KiB)\n",
-            .{
-                stats.total_bytes,
-                kib,
-                stats.func_count,
-                stats.code_bytes,
-                stats.data_bytes,
-                stats.data_segments,
-                stats.min_data_offset,
-                stats.stack_ptr,
-                stats.table_bytes,
-                stats.custom_bytes,
-                stats.mem_pages,
-                hb,
-                hkib,
-            },
-        );
-    }
     return alloc.print(
         "Wasm audit OK: {d} B ({d:.2} KiB), {d} funcs, Code={d} B, Data={d} B ({d} segs, off>={d}), stack={d} B, Table={d} B, Custom={d} B, mem={d} pages\n",
         .{
@@ -320,9 +286,10 @@ pub fn main(init: std.process.Init) !void {
         try argv.append(arena, arg);
     }
 
+    if (argv.items.len < 2) return error.InvalidUsage;
+
     const Mode = enum { build, audit_only, check };
     var mode: Mode = .build;
-    var cli_year: ?[]const u8 = null;
     var pos_args: std.ArrayList([]const u8) = .empty;
 
     for (argv.items[1..]) |arg| {
@@ -332,9 +299,6 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--check")) {
             if (mode != .build) return error.InvalidUsage;
             mode = .check;
-        } else if (std.mem.startsWith(u8, arg, "--year=")) {
-            if (cli_year != null) return error.InvalidUsage;
-            cli_year = arg["--year=".len..];
         } else if (std.mem.startsWith(u8, arg, "--")) {
             return error.InvalidUsage;
         } else {
@@ -344,7 +308,7 @@ pub fn main(init: std.process.Init) !void {
 
     const positional = pos_args.items;
     switch (mode) {
-        .audit_only => if (positional.len != 1 or cli_year != null) return error.InvalidUsage,
+        .audit_only => if (positional.len != 1) return error.InvalidUsage,
         .build, .check => if (positional.len != 2) return error.InvalidUsage,
     }
 
@@ -356,7 +320,7 @@ pub fn main(init: std.process.Init) !void {
     const stats = try auditWasm(wasm_bytes);
 
     if (mode == .audit_only) {
-        const report = try formatAuditReport(arena, stats, null);
+        const report = try formatAuditReport(arena, stats);
         var out_buf: [512]u8 = undefined;
         var w = std.Io.File.stdout().writer(io, &out_buf);
         const stdout = &w.interface;
@@ -365,28 +329,21 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    const sde = init.environ_map.get("SOURCE_DATE_EPOCH");
-    const now_sec: i64 = if (cli_year == null and (sde == null or sde.?.len == 0))
-        year.currentEpochSeconds(io)
-    else
-        0;
-    const copyright_year = try year.resolveCopyrightYear(cli_year, sde, now_sec);
-
     const html_path = positional[1];
-    const html_bytes = try page.renderHtml(arena, wasm_bytes, copyright_year);
+    const html_bytes = try page.renderHtml(arena, wasm_bytes);
 
     if (mode == .check) {
         const max_html = 1024 * 1024;
         const existing_buf = try arena.alloc(u8, max_html);
         const existing_html = try std.Io.Dir.cwd().readFile(io, html_path, existing_buf);
-        verifyBundleMatches(existing_html, html_bytes) catch |err| {
+        if (!std.mem.eql(u8, existing_html, html_bytes)) {
             var err_w = std.Io.File.stderr().writer(io, &.{});
             err_w.interface.print(
-                "error: {s} is out of date (disk={d} B, expected={d} B, year={d}). Run `zig build` to update it.\n",
-                .{ html_path, existing_html.len, html_bytes.len, copyright_year },
+                "error: {s} is out of date (disk={d} B, expected={d} B). Run `zig build` to update it.\n",
+                .{ html_path, existing_html.len, html_bytes.len },
             ) catch {};
-            return err;
-        };
+            return error.BundleOutOfDate;
+        }
         return;
     }
 
@@ -405,7 +362,7 @@ fn appendSection(alloc: std.mem.Allocator, out: *std.ArrayList(u8), id: u8, payl
 }
 
 const SyntheticOpts = struct {
-    mem_pages: u8 = 5,
+    mem_pages: u8 = @intCast(expected_mem_pages),
     mem_max_pages: ?u8 = null,
     include_import: bool = false,
     extra_export: bool = false,
@@ -431,7 +388,7 @@ fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
     } else {
         try appendSection(alloc, &buf, 5, &.{ 0x01, 0x00, opts.mem_pages });
     }
-    // Global section: 1 mutable i32 = 16384 (or 8192 if bad_stack_ptr)
+    // Global section: 1 mutable i32 = expected_stack_size (or half if bad_stack_ptr)
     if (opts.bad_stack_ptr) {
         try appendSection(alloc, &buf, 6, &.{ 0x01, 0x7F, 0x01, 0x41, 0x80, 0x40, 0x0B });
     } else {
@@ -460,7 +417,7 @@ fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
     }
     try appendSection(alloc, &buf, 7, exp.items);
 
-    // Code & Data sections (Data starts at 16384 unless testing violations)
+    // Code & Data sections (Data starts at expected_stack_size unless testing violations)
     try appendSection(alloc, &buf, 10, &.{ 0x05, 0x02, 0x00, 0x0B });
     if (opts.passive_then_bad_data) {
         const passive_and_bad = [_]u8{ 0x02, 0x01, 0x01, 0x2A, 0x00, 0x41, 0x80, 0x08, 0x0B, 0x01, 0x2A };
@@ -480,68 +437,44 @@ test "auditWasm accepts valid stack-first ABI and rejects violations" {
     defer alloc.free(valid);
     const stats = try auditWasm(valid);
     try std.testing.expectEqual(@as(u32, 5), stats.func_count);
-    try std.testing.expectEqual(@as(u32, 5), stats.mem_pages);
+    try std.testing.expectEqual(expected_mem_pages, stats.mem_pages);
     try std.testing.expectEqual(expected_stack_size, stats.stack_ptr);
     try std.testing.expectEqual(expected_stack_size, stats.min_data_offset);
-    try std.testing.expectEqual(@as(u32, 6), stats.export_count);
+    try std.testing.expectEqual(@as(u32, expected_exports.len), stats.export_count);
     try std.testing.expectEqual(@as(u32, 1), stats.data_segments);
     try std.testing.expectEqual(@as(u32, 0), stats.table_bytes);
     try std.testing.expectEqual(@as(u32, 0), stats.custom_bytes);
 
-    const with_import = try buildSyntheticWasm(alloc, .{ .include_import = true });
-    defer alloc.free(with_import);
-    try std.testing.expectError(error.UnexpectedImportSection, auditWasm(with_import));
-
-    const wrong_pages = try buildSyntheticWasm(alloc, .{ .mem_pages = 6 });
-    defer alloc.free(wrong_pages);
-    try std.testing.expectError(error.UnexpectedMemoryPages, auditWasm(wrong_pages));
-
-    const extra_exp = try buildSyntheticWasm(alloc, .{ .extra_export = true });
-    defer alloc.free(extra_exp);
-    try std.testing.expectError(error.ExportCountMismatch, auditWasm(extra_exp));
-
-    const bad_stack = try buildSyntheticWasm(alloc, .{ .bad_stack_ptr = true });
-    defer alloc.free(bad_stack);
-    try std.testing.expectError(error.InvalidStackPointerGlobal, auditWasm(bad_stack));
-
-    const bad_data = try buildSyntheticWasm(alloc, .{ .data_in_stack = true });
-    defer alloc.free(bad_data);
-    try std.testing.expectError(error.DataOverlapsStack, auditWasm(bad_data));
-
-    const bounded_ok = try buildSyntheticWasm(alloc, .{ .mem_max_pages = 5 });
+    const valid_pages: u8 = @intCast(expected_mem_pages);
+    const bounded_ok = try buildSyntheticWasm(alloc, .{ .mem_max_pages = valid_pages });
     defer alloc.free(bounded_ok);
-    try std.testing.expectEqual(@as(u32, 5), (try auditWasm(bounded_ok)).mem_pages);
+    try std.testing.expectEqual(expected_mem_pages, (try auditWasm(bounded_ok)).mem_pages);
 
-    const bounded_bad = try buildSyntheticWasm(alloc, .{ .mem_max_pages = 6 });
-    defer alloc.free(bounded_bad);
-    try std.testing.expectError(error.UnexpectedMemoryPages, auditWasm(bounded_bad));
-
-    const dup_global = try buildSyntheticWasm(alloc, .{ .duplicate_global = true });
-    defer alloc.free(dup_global);
-    try std.testing.expectError(error.InvalidStackPointerGlobal, auditWasm(dup_global));
-
-    const passive_bypass = try buildSyntheticWasm(alloc, .{ .passive_then_bad_data = true });
-    defer alloc.free(passive_bypass);
-    try std.testing.expectError(error.UnsupportedDataSegmentMode, auditWasm(passive_bypass));
+    const RejectionCase = struct {
+        opts: SyntheticOpts,
+        expected: AuditError,
+    };
+    const rejections = [_]RejectionCase{
+        .{ .opts = .{ .include_import = true }, .expected = error.UnexpectedImportSection },
+        .{ .opts = .{ .mem_pages = valid_pages + 1 }, .expected = error.UnexpectedMemoryPages },
+        .{ .opts = .{ .mem_max_pages = valid_pages + 1 }, .expected = error.UnexpectedMemoryPages },
+        .{ .opts = .{ .extra_export = true }, .expected = error.ExportCountMismatch },
+        .{ .opts = .{ .bad_stack_ptr = true }, .expected = error.InvalidStackPointerGlobal },
+        .{ .opts = .{ .duplicate_global = true }, .expected = error.InvalidStackPointerGlobal },
+        .{ .opts = .{ .data_in_stack = true }, .expected = error.DataOverlapsStack },
+        .{ .opts = .{ .passive_then_bad_data = true }, .expected = error.UnsupportedDataSegmentMode },
+    };
+    for (rejections) |tc| {
+        const bad = try buildSyntheticWasm(alloc, tc.opts);
+        defer alloc.free(bad);
+        try std.testing.expectError(tc.expected, auditWasm(bad));
+    }
 
     try std.testing.expectError(error.TooSmall, auditWasm("abc"));
     try std.testing.expectError(error.InvalidMagicOrVersion, auditWasm("notwasm!"));
     try std.testing.expectError(error.TruncatedSection, auditWasm(valid[0 .. valid.len - 2]));
 }
 
-test "verifyBundleMatches detects drift byte-for-byte" {
-    try verifyBundleMatches("<html>ok</html>\n", "<html>ok</html>\n");
-    try std.testing.expectError(
-        error.BundleOutOfDate,
-        verifyBundleMatches("<html>old</html>\n", "<html>new</html>\n"),
-    );
-    try std.testing.expectError(
-        error.BundleOutOfDate,
-        verifyBundleMatches("<html>ok</html>", "<html>ok</html>\n"),
-    );
-}
-
 test {
     _ = page;
-    _ = year;
 }

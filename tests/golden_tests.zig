@@ -23,14 +23,7 @@ fn fnv1aFb(fb: *const pw.fb.Framebuffer) u64 {
 
 /// Zig SoA reflection helper for enum tag count.
 fn countEnumerators(comptime E: type) comptime_int {
-    const info = @typeInfo(E).@"enum";
-    if (@hasField(@TypeOf(info), "field_names")) {
-        return info.field_names.len;
-    } else if (@hasField(@TypeOf(info), "tag_names")) {
-        return info.tag_names.len;
-    } else {
-        return std.enums.values(E).len;
-    }
+    return @typeInfo(E).@"enum".field_names.len;
 }
 
 fn expectFbHash(fb: *const pw.fb.Framebuffer, expected: u64) !void {

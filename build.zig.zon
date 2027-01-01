@@ -1,6 +1,6 @@
 .{
     .name = .personal_website,
-    .version = "4.1.0",
+    .version = "4.2.0",
     .fingerprint = 0xc44854cc4a7c2e19,
     .minimum_zig_version = "0.18.0-dev.2060",
     .dependencies = .{},

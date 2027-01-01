@@ -44,7 +44,7 @@ pub inline fn scanFactor(y: i32) i32 {
     return if ((y & 1) != 0) 7 else 8;
 }
 
-/// Compact 3-byte RGB triple for .rodata palettes.
+/// Compact RGB triple for .rodata palettes.
 pub const Rgb8 = struct {
     r: u8 = 0,
     g: u8 = 0,
@@ -56,14 +56,6 @@ pub const Rgb8 = struct {
             .g = @floatFromInt(self.g),
             .b = @floatFromInt(self.b),
         };
-    }
-
-    pub inline fn toRgb(self: Rgb8) Rgb {
-        return .{ .r = self.r, .g = self.g, .b = self.b };
-    }
-
-    pub inline fn eql(self: Rgb8, other: Rgb8) bool {
-        return self.r == other.r and self.g == other.g and self.b == other.b;
     }
 };
 
@@ -166,10 +158,6 @@ pub const Abgr = bitpack struct(u32) {
         };
     }
 
-    pub inline fn fromRgbVal(c: Rgb) Abgr {
-        return fromRgb(c.r, c.g, c.b);
-    }
-
     pub fn fromScannedRgb(r: i32, g: i32, b: i32, scan: i32) Abgr {
         return fromRgb(applyScan(r, scan), applyScan(g, scan), applyScan(b, scan));
     }
@@ -186,10 +174,6 @@ pub const Abgr = bitpack struct(u32) {
         );
     }
 
-    pub inline fn blendAddVal(self: Abgr, delta: Rgb) Abgr {
-        return self.blendAdd(delta.r, delta.g, delta.b);
-    }
-
     pub fn blendAlpha(self: Abgr, sr: i32, sg: i32, sb: i32, a_in: f32) Abgr {
         const a: f32 = if (a_in > 1.0) 1.0 else a_in;
         const dr: i32 = self.r;
@@ -199,10 +183,6 @@ pub const Abgr = bitpack struct(u32) {
         const g: i32 = @intFromFloat(@as(f32, @floatFromInt(dg)) + @as(f32, @floatFromInt(sg - dg)) * a);
         const b: i32 = @intFromFloat(@as(f32, @floatFromInt(db)) + @as(f32, @floatFromInt(sb - db)) * a);
         return fromRgb(r, g, b);
-    }
-
-    pub inline fn blendAlphaVal(self: Abgr, src: Rgb, a: f32) Abgr {
-        return self.blendAlpha(src.r, src.g, src.b, a);
     }
 
     pub inline fn eql(self: Abgr, other: Abgr) bool {

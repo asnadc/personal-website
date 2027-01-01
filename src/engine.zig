@@ -29,10 +29,6 @@ pub const Engine = struct {
         return .{ .fb = fb_mod.Framebuffer.init(storage) };
     }
 
-    pub inline fn fbPtr(self: *Engine) [*]u32 {
-        return self.fb.dataPtr();
-    }
-
     pub fn resize(self: *Engine, vw: i32, vh: i32) u32 {
         const res = self.fb.resize(vw, vh);
         if (res.changed) {

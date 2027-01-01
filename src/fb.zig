@@ -6,7 +6,7 @@ const color = @import("color.zig");
 const config = @import("config.zig");
 const math = @import("math.zig");
 
-/// Decoupled static backing store: lives 100% in .bss (0 bytes in .wasm).
+/// Decoupled static backing store residing entirely in .bss (excluded from the .wasm payload).
 pub const FramebufferStorage = struct {
     pixels: [config.max_pixels]u32 align(16) = @splat(0),
 };

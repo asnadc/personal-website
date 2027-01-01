@@ -2,12 +2,26 @@
 //! Structural, tested HTML/CSS/Wasm-bridge generation with direct Base64 streaming.
 
 const std = @import("std");
-const year = @import("year.zig");
 
-pub const RenderError = error{
-    YearOutOfRange,
-    OutOfMemory,
-};
+const license_text = @embedFile("license");
+
+fn extractLicenseYear(text: []const u8) ?[4]u8 {
+    const marker = "Copyright (c) ";
+    const idx = std.mem.find(u8, text, marker) orelse return null;
+    const start = idx + marker.len;
+    if (start + 4 > text.len) return null;
+    const digits = text[start .. start + 4];
+    if (digits[0] < '1' or digits[0] > '9') return null;
+    for (digits[1..]) |c| {
+        if (c < '0' or c > '9') return null;
+    }
+    if (start + 4 < text.len and text[start + 4] != ' ') return null;
+    return digits[0..4].*;
+}
+
+/// Fallback copyright year extracted at comptime directly from `LICENSE`.
+pub const fallback_year: [4]u8 = extractLicenseYear(license_text) orelse
+    @compileError("LICENSE must contain 'Copyright (c) YYYY '");
 
 pub const SeparatorKind = enum {
     none,
@@ -197,6 +211,9 @@ const css_styles =
     \\font-size: 0.85rem;
     \\opacity: 0.7;
     \\}
+    \\#y:not(:empty)::before {
+    \\content: " ";
+    \\}
     \\@keyframes fadeIn {
     \\from {
     \\opacity: 0;
@@ -223,10 +240,6 @@ const css_styles =
 ;
 
 const js_bridge_prefix =
-    \\(async () => {
-    \\const y = document.getElementById("y");
-    \\const cy = new Date().getFullYear();
-    \\if (y && cy > +y.textContent) y.textContent = cy;
     \\if (
     \\/bot|lighthouse|crawl|spider/i.test(navigator.userAgent) ||
     \\typeof WebAssembly !== "object"
@@ -350,12 +363,7 @@ pub fn appendHtmlEscaped(alloc: std.mem.Allocator, out: *std.ArrayList(u8), text
 pub fn renderHtml(
     alloc: std.mem.Allocator,
     wasm_bytes: []const u8,
-    copyright_year: u16,
-) RenderError![]u8 {
-    const valid_year = year.validateYear(copyright_year) catch return error.YearOutOfRange;
-    var year_buf: [4]u8 = undefined;
-    const year_str = std.fmt.bufPrint(&year_buf, "{d}", .{valid_year}) catch unreachable;
-
+) std.mem.Allocator.Error![]u8 {
     const b64_len = std.base64.standard.Encoder.calcSize(wasm_bytes.len);
 
     var out: std.ArrayList(u8) = .empty;
@@ -403,11 +411,11 @@ pub fn renderHtml(
         }
     }
 
-    try out.appendSlice(alloc, "</p>\n<footer class=\"copyright\">© <time id=\"y\">");
-    try out.appendSlice(alloc, year_str);
-    try out.appendSlice(alloc, "</time> ");
+    try out.appendSlice(alloc, "</p>\n<footer class=\"copyright\">©<time id=\"y\"></time> ");
     try appendHtmlEscaped(alloc, &out, site_meta.copyright_holder);
-    try out.appendSlice(alloc, "</footer>\n</main>\n<script>\n");
+    try out.appendSlice(alloc, "</footer>\n</main>\n<script>\n(async () => {\nconst y = document.getElementById(\"y\");\nconst fy = ");
+    try out.appendSlice(alloc, &fallback_year);
+    try out.appendSlice(alloc, ";\nconst cy = new Date().getFullYear();\nif (y) y.textContent = cy >= fy ? cy : fy;\n");
     try out.appendSlice(alloc, js_bridge_prefix);
 
     try out.ensureUnusedCapacity(alloc, b64_len);
@@ -425,6 +433,22 @@ pub fn renderHtml(
 // Unit tests
 // ============================================================================
 
+test "extractLicenseYear parses copyright notice and rejects malformed text" {
+    const parsed_full = extractLicenseYear("MIT License\n\nCopyright (c) 1999 Example\n") orelse return error.ExpectedYear;
+    try std.testing.expectEqualStrings("1999", &parsed_full);
+
+    const parsed_eof = extractLicenseYear("Copyright (c) 1999") orelse return error.ExpectedYear;
+    try std.testing.expectEqualStrings("1999", &parsed_eof);
+
+    try std.testing.expectEqual(@as(?[4]u8, null), extractLicenseYear("Copyright (c) 199a Example"));
+    try std.testing.expectEqual(@as(?[4]u8, null), extractLicenseYear("Copyright (c) 0999 Example"));
+    try std.testing.expectEqual(@as(?[4]u8, null), extractLicenseYear("Copyright (c) 19999 Example"));
+    try std.testing.expectEqual(@as(?[4]u8, null), extractLicenseYear("No copyright notice here"));
+
+    const parsed_live = extractLicenseYear(license_text) orelse return error.ExpectedYear;
+    try std.testing.expectEqualStrings(&fallback_year, &parsed_live);
+}
+
 test "appendHtmlEscaped escapes special HTML characters" {
     const alloc = std.testing.allocator;
     var out: std.ArrayList(u8) = .empty;
@@ -438,7 +462,7 @@ test "renderHtml emits complete semantic page, metadata, links, and round-trip B
     const alloc = std.testing.allocator;
     const sample_wasm = [_]u8{ 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00, 0xDE, 0xAD, 0xBE, 0xEF };
 
-    const html = try renderHtml(alloc, &sample_wasm, 2027);
+    const html = try renderHtml(alloc, &sample_wasm);
     defer alloc.free(html);
 
     // Document framing & language
@@ -453,7 +477,7 @@ test "renderHtml emits complete semantic page, metadata, links, and round-trip B
     try std.testing.expect(std.mem.find(u8, html, "<meta property=\"og:locale\" content=\"en_US\" />") != null);
     try std.testing.expect(std.mem.find(u8, html, site_meta.favicon_href) != null);
 
-    // Canvas, heading, every profile link, and semantic copyright footer
+    // Canvas, heading, every profile link, and year-free footer markup with comptime JS fallback
     try std.testing.expect(std.mem.find(u8, html, "<canvas id=\"screen\" width=\"320\" height=\"180\" aria-hidden=\"true\"></canvas>") != null);
     try std.testing.expect(std.mem.find(u8, html, "<h1>Andrea Sacco</h1>") != null);
     for (profile_links) |link| {
@@ -461,15 +485,23 @@ test "renderHtml emits complete semantic page, metadata, links, and round-trip B
         try std.testing.expect(std.mem.find(u8, html, link.title) != null);
         try std.testing.expect(std.mem.find(u8, html, link.label) != null);
     }
-    try std.testing.expect(std.mem.find(u8, html, "<footer class=\"copyright\">© <time id=\"y\">2027</time> Andrea Sacco (asnadc)</footer>") != null);
+    var footer_buf: [96]u8 = undefined;
+    const expected_footer = std.fmt.bufPrint(
+        &footer_buf,
+        "<footer class=\"copyright\">©<time id=\"y\"></time> {s}</footer>",
+        .{site_meta.copyright_holder},
+    ) catch unreachable;
+    try std.testing.expect(std.mem.find(u8, html, expected_footer) != null);
+    try std.testing.expect(std.mem.find(u8, html, "#y:not(:empty)::before") != null);
+
+    var fy_buf: [24]u8 = undefined;
+    const expected_fy = std.fmt.bufPrint(&fy_buf, "const fy = {s};", .{&fallback_year}) catch unreachable;
+    try std.testing.expect(std.mem.find(u8, html, expected_fy) != null);
+    try std.testing.expect(std.mem.find(u8, html, "if (y) y.textContent = cy >= fy ? cy : fy;") != null);
 
     // Accessibility & reduced-motion dynamic listener
     try std.testing.expect(std.mem.find(u8, html, "@media (prefers-reduced-motion: reduce)") != null);
     try std.testing.expect(std.mem.find(u8, html, "rm.addEventListener(\"change\"") != null);
-
-    // No legacy placeholder tokens anywhere
-    try std.testing.expect(std.mem.find(u8, html, "__WASM_B64__") == null);
-    try std.testing.expect(std.mem.find(u8, html, "__COPYRIGHT_YEAR__") == null);
 
     // Round-trip decode of embedded Base64 payload
     const marker = "atob(\"";
@@ -482,9 +514,4 @@ test "renderHtml emits complete semantic page, metadata, links, and round-trip B
     defer alloc.free(decoded);
     try std.base64.standard.Decoder.decode(decoded, b64_slice);
     try std.testing.expectEqualSlices(u8, &sample_wasm, decoded);
-
-    // Reject invalid years cleanly
-    try std.testing.expectError(error.YearOutOfRange, renderHtml(alloc, &sample_wasm, 2025));
-    try std.testing.expectError(error.YearOutOfRange, renderHtml(alloc, &sample_wasm, 0));
-    try std.testing.expectError(error.YearOutOfRange, renderHtml(alloc, &sample_wasm, 10_000));
 }
