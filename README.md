@@ -1,63 +1,65 @@
 # asnadc.com
 
-**Single-file personal landing page and procedural Amiga-inspired demoscene engine**, written in freestanding **Zig**, compiled directly to WebAssembly Core 1.0 with zero external dependencies, and live at **[asnadc.com](https://asnadc.com)**.
+**Single-file personal landing page and procedural Amiga-inspired demoscene engine** written in freestanding **Zig**, compiled directly to WebAssembly Core 1.0 with zero external dependencies, and live at **[asnadc.com](https://asnadc.com)**.
 
-## Concept
+## Overview
 
-This project rejects bloated frontend toolchains and runtime dependencies in favor of low-level software rendering and raw web standards. The entire visual engine, viewport sizing, frame pacing, input physics, Wasm ABI verification, and HTML packaging are written in zero-dependency **Zig** (`wasm32-freestanding` for the engine, native `std.Io` for the host packager), compiled directly to WebAssembly Core 1.0 without Emscripten, WASI, Binaryen, shell scripts, or external libraries, and inlined into a single self-contained `index.html` designed for plain static hosting.
+This project replaces heavy frontend toolchains with low-level software rendering and raw web standards. Every part of the codebase — rendering engine, viewport sizing, frame pacing, input physics, Wasm ABI auditing, copyright year resolution, and typed HTML/CSS/Wasm-bridge generation — is written in zero-dependency **Zig** (`wasm32-freestanding` + host `std.Io`). No Emscripten, WASI, Binaryen, shell scripts, or external libraries are used; the build emits a single self-contained `index.html` that works on any static host and offline via `file://`.
 
 ## Controls
 
-| Action | Desktop (Mouse / Keyboard) | Mobile (Touch) | Effect on Hover-Glider |
+| Action | Desktop | Mobile | Effect |
 | :--- | :--- | :--- | :--- |
-| **Steer Left / Right** | Click & drag horizontally, or hold `ArrowLeft` / `ArrowRight` | Drag horizontally | Shifts lateral position and banks the wings smoothly into the turn |
-| **Accelerate (Boost)** | Click & drag up, or hold `ArrowUp` | Drag up | Increases travel speed up to `1.90×`, pushes the craft slightly forward, ignites tapered ion afterburner plumes, and lengthens contrails & starfield streaks |
-| **Decelerate (Brake)** | Click & drag down, or hold `ArrowDown` | Drag down | Slows travel speed down to `0.45×`, eases the craft back, dims thrusters, and lights subtle wing-edge airbrake accents |
-| **Release** | Release pointer or keys | Lift finger | Smoothly recenters steering and returns throttle to `1.0×` cruise speed |
+| **Steer** | Drag horizontally or hold `ArrowLeft` / `ArrowRight` | Drag horizontally | Shifts laterally and smoothly banks the hover-glider |
+| **Boost** | Drag up or hold `ArrowUp` | Drag up | Accelerates up to `1.90×`, pushes craft forward, ignites ion plumes, stretches contrails & star streaks |
+| **Brake** | Drag down or hold `ArrowDown` | Drag down | Decelerates down to `0.45×`, eases craft back, dims thrusters, lights wing-edge airbrakes |
+| **Release** | Release pointer or keys | Lift finger | Smoothly recenters steering and returns to `1.0×` cruise speed |
 
-## Technical Stack
+## At a Glance
 
-* **Engine:** Freestanding **Zig** (zero external dependencies, zero libc/WASI runtime in the Wasm binary, zero dynamic allocation) leveraging `comptime` proofs and `comptime`-derived tables (`bayer_half`), `bitpack struct(u32)` ABGR packing with `@backingInt`/`@fromBackingInt`, contiguous `.rodata` palettes indexed by `enum(u8)`, zero-spill `inline fn` descriptor forwarding, `comptime`-unrolled 11-layer pipeline (`inline for`), native 1-byte Wasm MVP `@sqrt`/`@floor`/`@abs`, and a minimal `@trap()` panic handler (`std.debug.FullPanic`)
-* **Compilation Target:** WebAssembly Core 1.0 (`wasm32-freestanding`, `mvp` + `nontrapping_fptoint`), size-optimized in `ReleaseSmall` with full LTO, `--gc-sections`, `--strip`, omitted frame pointers, a bounded 16 KiB `--stack-first` stack (`stack_size = 16384`), and decoupled `.bss` static storage (`24.702 B` / `24.12 KiB` Wasm binary, `5` fixed linear memory pages = `320 KiB`, `0` imports, `6` exact exports)
-* **Graphics:** Adaptive RGBA software framebuffer in static linear memory (`320×180` on widescreen 16:9+, dynamically matched to the viewport aspect ratio near a `57.6k`-pixel budget on narrower/portrait screens within a `65,536`-pixel static buffer), blitted zero-copy to an opaque Canvas 2D (`{ alpha: false }`, `image-rendering: pixelated`)
-* **Verification:** Native Zig test and fuzzing suite (`zig build test-all`, `zig build fuzz`, `zig build fmt-check`) running across `Debug`, `ReleaseSafe`, and `ReleaseFast`:
-  * 25+ `comptime` bit-exact mathematical & layout proofs and Zig SoA reflection audits (`@typeInfo(T).@"struct".field_names`, `.field_types`, `Enum.field_names`)
-  * 21 layer-by-layer checkpoints (11 Sunset Coast + 10 Aurora Alpine), 12 full golden frames (including portrait `390×844` and shooting star), and a 150-tick interactive simulation
-  * Unit tests for the Wasm ABI auditor and HTML packager (`tools/package.zig`)
-  * 3 native coverage-guided fuzz targets (`std.testing.fuzz` + `std.testing.Smith`) in `ReleaseSafe` covering `resize`, hostile `NaN`/`±Inf` input & rendering finiteness, and malformed binary/HTML streams
-* **Packaging:** Self-contained Zig build pipeline (`build.zig` + `tools/package.zig`) that compiles `demo.wasm`, audits all binary ABI & `--stack-first` invariants (0 imports, 6 exact exports, 5 linear memory pages, `Global[0] == 16384`, `min_data_offset >= 16384`), Base64-encodes the verified module, and injects it into `template.html` to produce a single `39.601 B` (`38.67 KiB`) `index.html` (works offline via `file://`, immune to missing `.wasm` MIME types)
-* **Assets:** URL-encoded inline SVG favicon and native system fonts
-* **External Dependencies:** None (`build.zig.zon` has `.dependencies = .{}`)
+| Component | Details |
+| :--- | :--- |
+| **Wasm Binary** | `24.702 B` (`24.12 KiB`) — `wasm32-freestanding` Core 1.0 (`mvp` + `nontrapping_fptoint`), `ReleaseSmall`, full LTO, `--gc-sections`, `--strip`, omitted frame pointers |
+| **Memory & ABI** | `5` fixed linear memory pages (`320 KiB`), `16 KiB` `--stack-first` stack (`stack_size = 16384`), `.bss` static storage, `0` imports, `6` exact exports (`memory`, `get_fb`, `resize`, `on_ptr`, `on_key`, `tick`) |
+| **Graphics** | Adaptive RGBA software framebuffer (`320×180` on 16:9+, aspect-matched ~`57.6k` px on narrow/portrait within a `65,536`-px static buffer), zero-copy blit to opaque Canvas 2D (`{ alpha: false }`, `image-rendering: pixelated`), live `prefers-reduced-motion` pause/resume |
+| **Bundle Output** | `39.887 B` (`38.95 KiB`) self-contained repo-root `index.html` (no `zig-out/` duplicates, inline Base64 Wasm immune to missing `.wasm` MIME types, inline SVG favicon, native system fonts) |
+| **Dependencies** | None (`build.zig.zon` has `.dependencies = .{}`) |
+
+## Architecture & Verification
+
+* **Freestanding Engine (`src/`):** Zero libc/WASI/dynamic allocation; `comptime` proofs and `bayer_half` LUT; `bitpack struct(u32)` ABGR (`@backingInt`/`@fromBackingInt`); contiguous `.rodata` palettes indexed by `enum(u8)`; zero-spill `inline fn` descriptor forwarding; `comptime`-unrolled 11-layer Painter's Algorithm pipeline (`inline for`); native 1-byte Wasm MVP `@sqrt`/`@floor`/`@abs`; minimal `@trap()` panic handler (`std.debug.FullPanic`).
+* **Unified Packaging (`build.zig` + `tools/`):** Compiles `demo.wasm` inside `.zig-cache/`, enforces strict ABI & `--stack-first` invariants (0 imports, 6 exports, 5 memory pages, active-only `Data` segments with `offset >= 16384`, single mutable `Global[0] == 16384`), resolves the copyright year deterministically (`-Dyear=YYYY` → `SOURCE_DATE_EPOCH` → host UTC clock, plus a monotonic `<time id="y">` runtime guard), and streams Base64 directly into `./index.html`.
+* **Test & Fuzz Suite (`tests/` + `tools/`):**
+  * **Multi-mode matrix (`Debug`, `ReleaseSafe`, `ReleaseFast`):** 25+ `comptime` math/layout proofs, shared Zig SoA reflection float-finiteness audits (`tests/helpers.zig`), 21 layer checkpoints (11 Sunset Coast + 10 Aurora Alpine), 12 full golden frames (including portrait `390×844` and shooting star), and a 150-tick interactive simulation.
+  * **Host toolchain unit tests:** Wasm ABI auditor (`tools/package.zig`), typed HTML generator & Base64 round-trip (`tools/page.zig`), and Gregorian copyright year resolution (`tools/year.zig`).
+  * **Coverage-guided fuzzing (`std.testing.fuzz` + `std.testing.Smith` in `ReleaseSafe`):** 3 targets covering `resize`, hostile `NaN`/`±Inf` engine input & rendering, and malformed Wasm binaries / page rendering / epoch math.
 
 ## Project Structure
 
 ```text
 .
-├── build.zig                # Unified Zig build graph (wasm, audit, update, test, test-all, fuzz, fmt-check)
+├── build.zig                # Unified build graph (build, check, audit, emit-wasm, test-all, fuzz, fmt-check)
 ├── build.zig.zon            # Package manifest (zero external dependencies)
 ├── src/
 │   ├── root.zig             # Pure freestanding engine module root
-│   ├── config.zig           # World constants and comptime endianness/layout invariants
-│   ├── math.zig             # Comptime/runtime trigonometry, native @sqrt/@floor, hashing, interpolation
-│   ├── color.zig            # bitpack struct(u32) ABGR, Bayer + comptime bayer_half, scanlines, RGB types
+│   ├── config.zig           # Constants and comptime endianness/layout invariants
+│   ├── math.zig             # Comptime/runtime trig, native @sqrt/@floor, hashing, interpolation
+│   ├── color.zig            # bitpack struct(u32) ABGR, Bayer + bayer_half, scanlines, RGB types
 │   ├── fb.zig               # Decoupled .bss framebuffer, portrait resize & hysteresis, clipping
-│   ├── input.zig            # Frame pacing (<= 60 Hz), finite-checked pointer drag, keyboard smoothing
+│   ├── input.zig            # <= 60 Hz pacing, finite-checked pointer drag, keyboard smoothing
 │   ├── scene.zig            # Biome cycle weights (Valley -> Coast -> Alpine) and FrameCtx
 │   ├── engine.zig           # Engine & OwnedEngine (zero global state, initInPlace)
-│   ├── wasm_entry.zig       # 5-export C-ABI Wasm entry point, .bss storage, minimal @trap() panic
-│   └── layers/
-│       ├── pipeline.zig     # Comptime-unrolled 11-layer Painter's Algorithm pipeline
-│       ├── sky.zig          # Sky gradient, copperbars, stars, aurora, sunset sun, and clouds
-│       ├── terrain.zig      # Parallax mountains and perspective street/ocean ground
-│       ├── urban.zig        # Multi-tier kitbashed urban blocks, domes, crowns, skybridges
-│       └── entities.zig     # Articulated bird flock, alpine snow, and hover-glider
+│   ├── wasm_entry.zig       # 5-export C-ABI Wasm entry, .bss storage, @trap() panic handler
+│   └── layers/              # Comptime-unrolled 11-layer pipeline (pipeline, sky, terrain, urban, entities)
 ├── tests/
-│   ├── golden_tests.zig     # Comptime proofs, SoA reflection audits, 21+12+150-tick bit-exact tests
-│   └── fuzz_tests.zig       # Native coverage-guided fuzz targets (resize, input/render, ABI/HTML parser)
+│   ├── helpers.zig          # Shared Zig SoA comptime reflection float-finiteness auditor
+│   ├── golden_tests.zig     # Comptime proofs, reflection audits, 21+12+150-tick bit-exact suite
+│   └── fuzz_tests.zig       # Coverage-guided fuzz targets (resize, engine, wasm/page/year)
 ├── tools/
-│   └── package.zig          # Zero-dependency Wasm Core 1.0 ABI auditor & Base64 HTML packager
-├── template.html            # Page markup, CSS, and minimal Wasm DOM bridge
-├── index.html               # Self-contained build artifact
+│   ├── package.zig          # Wasm Core 1.0 ABI auditor and CLI packager/checker
+│   ├── page.zig             # Typed Zig HTML/CSS/Wasm-bridge generator with direct Base64 streaming
+│   └── year.zig             # Deterministic copyright year resolution (-Dyear, SOURCE_DATE_EPOCH, UTC)
+├── index.html               # Single self-contained build artifact
 ├── robots.txt               # Crawler rules
 ├── LICENSE                  # MIT License
 └── README.md
@@ -65,36 +67,21 @@ This project rejects bloated frontend toolchains and runtime dependencies in fav
 
 ## Build & Usage
 
-### Requirements
+**Requirement:** **Zig** (`0.18.0-dev.2060+`, see `minimum_zig_version` in `build.zig.zon`) — single standalone binary, no other tools required.
 
-* **Zig** (`0.18.0-dev.2060+`, see `minimum_zig_version` in `build.zig.zon`) — single standalone binary, no other tools or dependencies required
+| Command | Purpose |
+| :--- | :--- |
+| `zig build` | Compile `demo.wasm`, audit ABI, and update repo-root `index.html` (no `zig-out/`) |
+| `zig build -Dyear=2027` | Reproducible build with explicit copyright year (also honors `SOURCE_DATE_EPOCH`) |
+| `zig build check` | Verify repo-root `index.html` matches the audited build byte-for-byte |
+| `zig build audit` | Print detailed Wasm ABI & section size breakdown without writing files |
+| `zig build test-all` | Run full test matrix (`Debug`, `ReleaseSafe`, `ReleaseFast`, tools, fuzz smoke) |
+| `zig build fmt-check` | Verify official Zig formatting across all `.zig` / `.zon` files |
+| `zig build fuzz --fuzz=50000` | Run `ReleaseSafe` coverage-guided fuzzing (filter with `-Dfuzz-filter=resize\|engine\|wasm`) |
+| `zig build emit-wasm` | Opt-in: export raw `demo.wasm` to `zig-out/demo.wasm` for manual inspection |
 
-### Test, Fuzz & Build
-
-```bash
-# Run full test matrix (Debug + ReleaseSafe + ReleaseFast golden tests, packager tests, fuzz smoke)
-zig build test-all
-
-# Verify official Zig formatting
-zig build fmt-check
-
-# Run coverage-guided fuzzing in ReleaseSafe (optionally filter by resize, engine, or wasm)
-zig build fuzz --fuzz=50000
-zig build fuzz -Dfuzz-filter=engine --fuzz=50000
-zig build fuzz -Dfuzz-filter=wasm --fuzz=50000
-
-# Build zig-out/demo.wasm + zig-out/index.html and print the ABI audit report
-zig build
-zig build audit
-
-# Build, audit, and update repo-root index.html
-zig build update
-```
-
-### Run
-
-Open `index.html` directly in any browser (`file://` works out of the box), or serve `index.html`, `robots.txt`, and `LICENSE` from any static web root.
+**Run:** Open `index.html` directly in any browser (`file://` works out of the box), or serve `index.html`, `robots.txt`, and `LICENSE` from any static web root.
 
 ## License
 
-Distributed under the MIT License, see [LICENSE](LICENSE) for more information.
+Distributed under the MIT License — see [LICENSE](LICENSE).

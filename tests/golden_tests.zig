@@ -1,6 +1,6 @@
-//! Complete bit-exact verification & golden oracle test suite for v4.0.0
+//! Complete bit-exact verification & golden oracle test suite
 //! (25+ comptime proofs + unit tests + 21 layer checkpoints + 12 golden frames
-//!  + 150-tick simulation + Zig 0.18 comptime reflection audits).
+//!  + 150-tick simulation + Zig comptime reflection audits).
 
 const std = @import("std");
 const pw = @import("pw");
@@ -21,7 +21,7 @@ fn fnv1aFb(fb: *const pw.fb.Framebuffer) u64 {
     return h;
 }
 
-/// Zig 0.17+/0.18 SoA reflection helper for enum tag count.
+/// Zig SoA reflection helper for enum tag count.
 fn countEnumerators(comptime E: type) comptime_int {
     const info = @typeInfo(E).@"enum";
     if (@hasField(@TypeOf(info), "field_names")) {

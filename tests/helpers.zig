@@ -2,7 +2,7 @@
 
 const pw = @import("pw");
 
-/// Zig 0.18 SoA reflection auditor: recursively verifies every `f32` field is finite
+/// Zig SoA reflection auditor: recursively verifies every `f32` field is finite
 /// and returns the total number of audited float fields.
 pub fn auditFiniteFloats(obj: anytype) !usize {
     const T = @TypeOf(obj);

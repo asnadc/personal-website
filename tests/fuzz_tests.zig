@@ -1,4 +1,4 @@
-//! Native Zig 0.18 coverage-guided fuzz tests (`std.testing.fuzz` + `std.testing.Smith`)
+//! Native Zig coverage-guided fuzz tests (`std.testing.fuzz` + `std.testing.Smith`)
 //! for framebuffer resize, full engine input/rendering finiteness, and the Wasm ABI auditor/packager.
 //!
 //! Run smoke pass:

@@ -1,4 +1,4 @@
-//! Root module of the freestanding procedural Wasm engine (v4.0.0).
+//! Root module of the freestanding procedural Wasm engine.
 
 pub const config = @import("config.zig");
 pub const math = @import("math.zig");

@@ -1,4 +1,4 @@
-//! Build graph for asnadc.com v4.0.0 (Zig 0.18, zero external dependencies).
+//! Build graph for asnadc.com (Zig, zero external dependencies).
 //!
 //! Main commands:
 //!   zig build [-Dyear=YYYY]       -> compiles demo.wasm, audits ABI, generates repo-root index.html (no zig-out/)
