@@ -4,8 +4,9 @@
 //! and stack-first memory layout (16 KiB stack below all active Data segments).
 //!
 //! Usage:
-//!   package <demo.wasm> <template.html> <out.html> <out.audit.txt>
+//!   package <demo.wasm> <template.html> <out.html>
 //!   package --audit-only <demo.wasm>
+//!   package --check <demo.wasm> <template.html> <existing.html>
 
 const std = @import("std");
 
@@ -260,6 +261,17 @@ pub const PackageError = error{
     OutOfMemory,
 };
 
+pub const CheckError = error{
+    BundleOutOfDate,
+};
+
+/// Verify that an existing packaged HTML bundle on disk matches the freshly built output byte-for-byte.
+pub fn verifyBundleMatches(existing_html: []const u8, expected_html: []const u8) CheckError!void {
+    if (!std.mem.eql(u8, existing_html, expected_html)) {
+        return error.BundleOutOfDate;
+    }
+}
+
 fn trimAsciiLine(line: []const u8) []const u8 {
     return std.mem.trim(u8, line, " \t\r\x0b\x0c");
 }
@@ -361,19 +373,27 @@ pub fn main(init: std.process.Init) !void {
     }
 
     const args = argv.items;
-    const audit_only = (args.len == 3 and std.mem.eql(u8, args[1], "--audit-only"));
-    if (!audit_only and args.len != 5) {
+    const Mode = enum { build, audit_only, check };
+    const mode: Mode = if (args.len == 3 and std.mem.eql(u8, args[1], "--audit-only"))
+        .audit_only
+    else if (args.len == 5 and std.mem.eql(u8, args[1], "--check"))
+        .check
+    else if (args.len == 4)
+        .build
+    else
         return error.InvalidUsage;
-    }
 
-    const wasm_path = if (audit_only) args[2] else args[1];
+    const wasm_path = switch (mode) {
+        .build => args[1],
+        .audit_only, .check => args[2],
+    };
     const max_wasm = 512 * 1024;
     const wasm_buf = try arena.alloc(u8, max_wasm);
     const wasm_bytes = try std.Io.Dir.cwd().readFile(io, wasm_path, wasm_buf);
 
     const stats = try auditWasm(wasm_bytes);
 
-    if (audit_only) {
+    if (mode == .audit_only) {
         const report = try formatAuditReport(arena, stats, null);
         var out_buf: [512]u8 = undefined;
         var w = std.Io.File.stdout().writer(io, &out_buf);
@@ -383,19 +403,31 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    const template_path = args[2];
-    const out_html_path = args[3];
-    const out_audit_path = args[4];
+    const template_path = if (mode == .check) args[3] else args[2];
+    const html_path = if (mode == .check) args[4] else args[3];
 
     const max_tpl = 256 * 1024;
     const tpl_buf = try arena.alloc(u8, max_tpl);
     const template_html = try std.Io.Dir.cwd().readFile(io, template_path, tpl_buf);
 
     const html_bytes = try packageHtml(arena, wasm_bytes, template_html);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_html_path, .data = html_bytes });
 
-    const report = try formatAuditReport(arena, stats, html_bytes.len);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_audit_path, .data = report });
+    if (mode == .check) {
+        const max_html = 1024 * 1024;
+        const existing_buf = try arena.alloc(u8, max_html);
+        const existing_html = try std.Io.Dir.cwd().readFile(io, html_path, existing_buf);
+        verifyBundleMatches(existing_html, html_bytes) catch |err| {
+            var err_w = std.Io.File.stderr().writer(io, &.{});
+            err_w.interface.print(
+                "error: {s} is out of date (disk={d} B, expected={d} B). Run `zig build` to update it.\n",
+                .{ html_path, existing_html.len, html_bytes.len },
+            ) catch {};
+            return err;
+        };
+        return;
+    }
+
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = html_path, .data = html_bytes });
 }
 
 // ============================================================================
@@ -554,5 +586,17 @@ test "packageHtml trims lines, injects base64 once, and rejects bad placeholders
     try std.testing.expectError(
         error.MultiplePlaceholders,
         packageHtml(alloc, &sample_wasm, "__WASM_B64__ __WASM_B64__\n"),
+    );
+}
+
+test "verifyBundleMatches detects drift byte-for-byte" {
+    try verifyBundleMatches("<html>ok</html>\n", "<html>ok</html>\n");
+    try std.testing.expectError(
+        error.BundleOutOfDate,
+        verifyBundleMatches("<html>old</html>\n", "<html>new</html>\n"),
+    );
+    try std.testing.expectError(
+        error.BundleOutOfDate,
+        verifyBundleMatches("<html>ok</html>", "<html>ok</html>\n"),
     );
 }
