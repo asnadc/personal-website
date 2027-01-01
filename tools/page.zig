@@ -1,6 +1,5 @@
 //! Typed Zig HTML page generator for asnadc.com.
-//! Replaces template.html and placeholder string substitution with structural,
-//! tested HTML/CSS/Wasm-bridge generation and direct Base64 streaming.
+//! Structural, tested HTML/CSS/Wasm-bridge generation with direct Base64 streaming.
 
 const std = @import("std");
 const year = @import("year.zig");
