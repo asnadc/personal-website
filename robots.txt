@@ -3,7 +3,6 @@ User-agent: *
 Allow: /
 
 # Prevent indexing of local source/build/test files if uploaded by mistake
-Disallow: /template.html
 Disallow: /build.zig
 Disallow: /build.zig.zon
 Disallow: /src/

@@ -1,11 +1,11 @@
 //! Build graph for asnadc.com v4.0.0 (Zig 0.18, zero external dependencies).
 //!
 //! Main commands:
-//!   zig build [-Dyear=YYYY]       -> compiles demo.wasm, audits ABI, updates repo-root index.html (no zig-out/)
+//!   zig build [-Dyear=YYYY]       -> compiles demo.wasm, audits ABI, generates repo-root index.html (no zig-out/)
 //!   zig build check [-Dyear=YYYY] -> verifies repo-root index.html matches the audited build byte-for-byte
 //!   zig build audit               -> compiles demo.wasm and prints detailed Wasm ABI & size breakdown
 //!   zig build emit-wasm           -> exports raw demo.wasm to zig-out/demo.wasm for manual inspection
-//!   zig build test                -> runs bit-exact golden tests, packager/year tests, and fuzz smoke tests
+//!   zig build test                -> runs bit-exact golden tests, packager/page/year tests, and fuzz smoke tests
 //!   zig build test-all            -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager + fuzz smoke tests
 //!   zig build fuzz [-Dfuzz-filter=resize|engine|wasm] --fuzz=50000 -> coverage-guided fuzzing
 //!   zig build fmt-check           -> verifies Zig formatting across build.zig, src/, tests/, and tools/
@@ -128,7 +128,7 @@ pub fn build(b: *std.Build) void {
         .root_module = pkg_mod,
     });
 
-    // Default `zig build` step: audits demo.wasm ABI and updates repo-root index.html directly.
+    // Default `zig build` step: audits demo.wasm ABI and generates repo-root index.html directly.
     // Intermediate artifacts stay inside .zig-cache/ so no duplicate files are emitted in zig-out/.
     const pkg_run = b.addRunArtifact(pkg_exe);
     if (copyright_year) |y| {
@@ -138,7 +138,6 @@ pub fn build(b: *std.Build) void {
         pkg_run.has_side_effects = true;
     }
     pkg_run.addFileArg(wasm_bin);
-    pkg_run.addFileArg(b.path("template.html"));
     const gen_html = pkg_run.addOutputFileArg("index.html");
 
     const update_files = b.addUpdateSourceFiles();
@@ -154,7 +153,6 @@ pub fn build(b: *std.Build) void {
         check_run.has_side_effects = true;
     }
     check_run.addFileArg(wasm_bin);
-    check_run.addFileArg(b.path("template.html"));
     check_run.addFileArg(b.path("index.html"));
     const check_step = b.step("check", "Verify repo-root index.html matches the audited build byte-for-byte");
     check_step.dependOn(&check_run.step);

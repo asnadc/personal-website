@@ -1,14 +1,15 @@
 //! Zero-dependency Wasm Core 1.0 binary ABI auditor and HTML packager.
-//! Replaces bash + od + awk + base64 from v3.0.0 with a tested, cross-platform Zig tool.
 //! Enforces: 0 Imports, exact 6 Exports, 5 fixed linear memory pages (320 KiB),
-//! and stack-first memory layout (16 KiB stack below all active Data segments).
+//! and stack-first memory layout (16 KiB stack below all active Data segments),
+//! then renders the self-contained index.html directly via `tools/page.zig`.
 //!
 //! Usage:
-//!   package [--year=YYYY] <demo.wasm> <template.html> <out.html>
+//!   package [--year=YYYY] <demo.wasm> <out.html>
 //!   package --audit-only <demo.wasm>
-//!   package --check [--year=YYYY] <demo.wasm> <template.html> <existing.html>
+//!   package --check [--year=YYYY] <demo.wasm> <existing.html>
 
 const std = @import("std");
+pub const page = @import("page.zig");
 pub const year = @import("year.zig");
 
 pub const expected_stack_size: i32 = 16 * 1024;
@@ -256,15 +257,6 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
     return stats;
 }
 
-pub const PackageError = error{
-    PlaceholderNotFound,
-    MultiplePlaceholders,
-    YearPlaceholderNotFound,
-    MultipleYearPlaceholders,
-    YearOutOfRange,
-    OutOfMemory,
-};
-
 pub const CheckError = error{
     BundleOutOfDate,
 };
@@ -274,84 +266,6 @@ pub fn verifyBundleMatches(existing_html: []const u8, expected_html: []const u8)
     if (!std.mem.eql(u8, existing_html, expected_html)) {
         return error.BundleOutOfDate;
     }
-}
-
-fn trimAsciiLine(line: []const u8) []const u8 {
-    return std.mem.trim(u8, line, " \t\r\x0b\x0c");
-}
-
-fn appendWithSingleReplace(
-    alloc: std.mem.Allocator,
-    out: *std.ArrayList(u8),
-    segment: []const u8,
-    needle: []const u8,
-    replacement: []const u8,
-    found_count: *usize,
-    comptime multiple_err: anytype,
-) !void {
-    if (std.mem.find(u8, segment, needle)) |idx| {
-        if (std.mem.find(u8, segment[idx + needle.len ..], needle) != null) {
-            return multiple_err;
-        }
-        found_count.* += 1;
-        if (found_count.* > 1) return multiple_err;
-        try out.appendSlice(alloc, segment[0..idx]);
-        try out.appendSlice(alloc, replacement);
-        try out.appendSlice(alloc, segment[idx + needle.len ..]);
-    } else {
-        try out.appendSlice(alloc, segment);
-    }
-}
-
-/// Base64-encode the verified .wasm binary and inject both `__WASM_B64__` and `__COPYRIGHT_YEAR__`
-/// into template.html, trimming leading/trailing whitespace and empty lines.
-pub fn packageHtml(
-    alloc: std.mem.Allocator,
-    wasm_bytes: []const u8,
-    template_html: []const u8,
-    copyright_year: u16,
-) PackageError![]u8 {
-    const valid_year = year.validateYear(copyright_year) catch return error.YearOutOfRange;
-    var year_buf: [4]u8 = undefined;
-    const year_str = std.fmt.bufPrint(&year_buf, "{d}", .{valid_year}) catch unreachable;
-
-    const b64_len = std.base64.standard.Encoder.calcSize(wasm_bytes.len);
-    const b64 = try alloc.alloc(u8, b64_len);
-    defer alloc.free(b64);
-    _ = std.base64.standard.Encoder.encode(b64, wasm_bytes);
-
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(alloc);
-    try out.ensureTotalCapacity(alloc, template_html.len + b64_len);
-
-    const wasm_ph = "__WASM_B64__";
-    const year_ph = "__COPYRIGHT_YEAR__";
-    var wasm_found: usize = 0;
-    var year_found: usize = 0;
-
-    var lines = std.mem.splitScalar(u8, template_html, '\n');
-    while (lines.next()) |raw_line| {
-        const line = trimAsciiLine(raw_line);
-        if (line.len == 0) continue;
-
-        if (std.mem.find(u8, line, wasm_ph)) |idx| {
-            if (std.mem.find(u8, line[idx + wasm_ph.len ..], wasm_ph) != null) {
-                return error.MultiplePlaceholders;
-            }
-            wasm_found += 1;
-            if (wasm_found > 1) return error.MultiplePlaceholders;
-            try appendWithSingleReplace(alloc, &out, line[0..idx], year_ph, year_str, &year_found, error.MultipleYearPlaceholders);
-            try out.appendSlice(alloc, b64);
-            try appendWithSingleReplace(alloc, &out, line[idx + wasm_ph.len ..], year_ph, year_str, &year_found, error.MultipleYearPlaceholders);
-        } else {
-            try appendWithSingleReplace(alloc, &out, line, year_ph, year_str, &year_found, error.MultipleYearPlaceholders);
-        }
-        try out.append(alloc, '\n');
-    }
-
-    if (wasm_found == 0) return error.PlaceholderNotFound;
-    if (year_found == 0) return error.YearPlaceholderNotFound;
-    return out.toOwnedSlice(alloc);
 }
 
 pub fn formatAuditReport(alloc: std.mem.Allocator, stats: AuditStats, html_bytes: ?usize) ![]u8 {
@@ -431,7 +345,7 @@ pub fn main(init: std.process.Init) !void {
     const positional = pos_args.items;
     switch (mode) {
         .audit_only => if (positional.len != 1 or cli_year != null) return error.InvalidUsage,
-        .build, .check => if (positional.len != 3) return error.InvalidUsage,
+        .build, .check => if (positional.len != 2) return error.InvalidUsage,
     }
 
     const wasm_path = positional[0];
@@ -458,14 +372,8 @@ pub fn main(init: std.process.Init) !void {
         0;
     const copyright_year = try year.resolveCopyrightYear(cli_year, sde, now_sec);
 
-    const template_path = positional[1];
-    const html_path = positional[2];
-
-    const max_tpl = 256 * 1024;
-    const tpl_buf = try arena.alloc(u8, max_tpl);
-    const template_html = try std.Io.Dir.cwd().readFile(io, template_path, tpl_buf);
-
-    const html_bytes = try packageHtml(arena, wasm_bytes, template_html, copyright_year);
+    const html_path = positional[1];
+    const html_bytes = try page.renderHtml(arena, wasm_bytes, copyright_year);
 
     if (mode == .check) {
         const max_html = 1024 * 1024;
@@ -621,35 +529,6 @@ test "auditWasm accepts valid stack-first ABI and rejects violations" {
     try std.testing.expectError(error.TruncatedSection, auditWasm(valid[0 .. valid.len - 2]));
 }
 
-test "packageHtml trims lines, injects base64 and copyright year once, and rejects bad placeholders" {
-    const alloc = std.testing.allocator;
-    const sample_wasm = [_]u8{ 0x00, 'a', 's', 'm' };
-    const tpl = "  <!doctype html>\r\n\r\n   <footer>__COPYRIGHT_YEAR__</footer>\n   <script>atob(\"__WASM_B64__\")</script>  \n  \t \n</html>\n";
-    const out = try packageHtml(alloc, &sample_wasm, tpl, 2027);
-    defer alloc.free(out);
-
-    try std.testing.expectEqualStrings(
-        "<!doctype html>\n<footer>2027</footer>\n<script>atob(\"AGFzbQ==\")</script>\n</html>\n",
-        out,
-    );
-
-    try std.testing.expectError(error.PlaceholderNotFound, packageHtml(alloc, &sample_wasm, "__COPYRIGHT_YEAR__\n", 2027));
-    try std.testing.expectError(error.YearPlaceholderNotFound, packageHtml(alloc, &sample_wasm, "__WASM_B64__\n", 2027));
-    try std.testing.expectError(error.YearOutOfRange, packageHtml(alloc, &sample_wasm, tpl, 2025));
-    try std.testing.expectError(
-        error.MultiplePlaceholders,
-        packageHtml(alloc, &sample_wasm, "__COPYRIGHT_YEAR__\n__WASM_B64__\n__WASM_B64__\n", 2027),
-    );
-    try std.testing.expectError(
-        error.MultiplePlaceholders,
-        packageHtml(alloc, &sample_wasm, "__COPYRIGHT_YEAR__ __WASM_B64__ __WASM_B64__\n", 2027),
-    );
-    try std.testing.expectError(
-        error.MultipleYearPlaceholders,
-        packageHtml(alloc, &sample_wasm, "__COPYRIGHT_YEAR__ __COPYRIGHT_YEAR__\n__WASM_B64__\n", 2027),
-    );
-}
-
 test "verifyBundleMatches detects drift byte-for-byte" {
     try verifyBundleMatches("<html>ok</html>\n", "<html>ok</html>\n");
     try std.testing.expectError(
@@ -663,5 +542,6 @@ test "verifyBundleMatches detects drift byte-for-byte" {
 }
 
 test {
+    _ = page;
     _ = year;
 }

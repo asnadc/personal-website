@@ -128,18 +128,20 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
         try std.testing.expect(stats.min_data_offset >= stats.stack_ptr);
     } else |_| {}
 
-    var tpl_buf: [1024]u8 = undefined;
-    const tpl_data = tpl_buf[0..smith.slice(&tpl_buf)];
-    const sample_wasm = wasm_data[0..@min(wasm_data.len, 64)];
-
+    const sample_wasm = wasm_data[0..@min(wasm_data.len, 256)];
     const fuzz_year = smith.value(u16);
-    if (pkg.packageHtml(alloc, sample_wasm, tpl_data, fuzz_year)) |html| {
+
+    if (pkg.page.renderHtml(alloc, sample_wasm, fuzz_year)) |html| {
         defer alloc.free(html);
         try std.testing.expect(fuzz_year >= pkg.year.min_year and fuzz_year <= pkg.year.max_year);
-        // Output must never retain raw placeholders after injection.
-        try std.testing.expect(std.mem.find(u8, html, "__WASM_B64__") == null);
-        try std.testing.expect(std.mem.find(u8, html, "__COPYRIGHT_YEAR__") == null);
-    } else |_| {}
+        try std.testing.expect(std.mem.startsWith(u8, html, "<!doctype html>\n"));
+        try std.testing.expect(std.mem.endsWith(u8, html, "</html>\n"));
+        var year_tag_buf: [26]u8 = undefined;
+        const year_tag = std.fmt.bufPrint(&year_tag_buf, "<time id=\"y\">{d}</time>", .{fuzz_year}) catch unreachable;
+        try std.testing.expect(std.mem.find(u8, html, year_tag) != null);
+    } else |err| {
+        try std.testing.expectEqual(error.YearOutOfRange, err);
+    }
 
     const fuzz_epoch = smith.value(i64);
     if (pkg.year.utcYearFromEpochSeconds(fuzz_epoch)) |yr| {
