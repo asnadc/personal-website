@@ -129,19 +129,11 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
     } else |_| {}
 
     const sample_wasm = wasm_data[0..@min(wasm_data.len, 256)];
-    const fuzz_year = smith.value(u16);
-
-    if (pkg.page.renderHtml(alloc, sample_wasm, fuzz_year)) |html| {
-        defer alloc.free(html);
-        try std.testing.expect(fuzz_year >= pkg.year.origin and fuzz_year <= pkg.year.max);
-        try std.testing.expect(std.mem.startsWith(u8, html, "<!doctype html>\n"));
-        try std.testing.expect(std.mem.endsWith(u8, html, "</html>\n"));
-        var year_tag_buf: [26]u8 = undefined;
-        const year_tag = std.fmt.bufPrint(&year_tag_buf, "<time id=\"y\">{d}</time>", .{fuzz_year}) catch unreachable;
-        try std.testing.expect(std.mem.find(u8, html, year_tag) != null);
-    } else |err| {
-        try std.testing.expectEqual(error.YearOutOfRange, err);
-    }
+    const html = try pkg.page.renderHtml(alloc, sample_wasm);
+    defer alloc.free(html);
+    try std.testing.expect(std.mem.startsWith(u8, html, "<!doctype html>\n"));
+    try std.testing.expect(std.mem.endsWith(u8, html, "</html>\n"));
+    try std.testing.expect(std.mem.find(u8, html, "<time id=\"y\"></time>") != null);
 }
 
 test "fuzz wasm ABI auditor and HTML packager" {

@@ -1,16 +1,15 @@
 //! Zero-dependency Wasm Core 1.0 binary ABI auditor and HTML packager.
-//! Enforces: 0 Imports, exact 6 Exports, 5 fixed linear memory pages (320 KiB),
-//! and stack-first memory layout (16 KiB stack below all active Data segments),
+//! Enforces: 0 Imports, exact 6 Exports, fixed linear memory page count,
+//! and stack-first memory layout (bounded stack below all active Data segments),
 //! then renders the self-contained index.html directly via `tools/page.zig`.
 //!
 //! Usage:
-//!   package [--year=YYYY] <demo.wasm> <out.html>
+//!   package <demo.wasm> <out.html>
 //!   package --audit-only <demo.wasm>
-//!   package --check [--year=YYYY] <demo.wasm> <existing.html>
+//!   package --check <demo.wasm> <existing.html>
 
 const std = @import("std");
 pub const page = @import("page.zig");
-pub const year = @import("year.zig");
 
 pub const expected_stack_size: i32 = 16 * 1024;
 pub const expected_mem_pages: u32 = 5;
@@ -291,7 +290,6 @@ pub fn main(init: std.process.Init) !void {
 
     const Mode = enum { build, audit_only, check };
     var mode: Mode = .build;
-    var cli_year: ?[]const u8 = null;
     var pos_args: std.ArrayList([]const u8) = .empty;
 
     for (argv.items[1..]) |arg| {
@@ -301,9 +299,6 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--check")) {
             if (mode != .build) return error.InvalidUsage;
             mode = .check;
-        } else if (std.mem.startsWith(u8, arg, "--year=")) {
-            if (cli_year != null) return error.InvalidUsage;
-            cli_year = arg["--year=".len..];
         } else if (std.mem.startsWith(u8, arg, "--")) {
             return error.InvalidUsage;
         } else {
@@ -313,7 +308,7 @@ pub fn main(init: std.process.Init) !void {
 
     const positional = pos_args.items;
     switch (mode) {
-        .audit_only => if (positional.len != 1 or cli_year != null) return error.InvalidUsage,
+        .audit_only => if (positional.len != 1) return error.InvalidUsage,
         .build, .check => if (positional.len != 2) return error.InvalidUsage,
     }
 
@@ -334,15 +329,8 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    const sde = init.environ_map.get("SOURCE_DATE_EPOCH");
-    const now_sec: i64 = if (cli_year == null and (sde == null or sde.?.len == 0))
-        year.currentEpochSeconds(io)
-    else
-        0;
-    const copyright_year = try year.resolve(cli_year, sde, now_sec);
-
     const html_path = positional[1];
-    const html_bytes = try page.renderHtml(arena, wasm_bytes, copyright_year);
+    const html_bytes = try page.renderHtml(arena, wasm_bytes);
 
     if (mode == .check) {
         const max_html = 1024 * 1024;
@@ -351,8 +339,8 @@ pub fn main(init: std.process.Init) !void {
         if (!std.mem.eql(u8, existing_html, html_bytes)) {
             var err_w = std.Io.File.stderr().writer(io, &.{});
             err_w.interface.print(
-                "error: {s} is out of date (disk={d} B, expected={d} B, year={d}). Run `zig build` to update it.\n",
-                .{ html_path, existing_html.len, html_bytes.len, copyright_year },
+                "error: {s} is out of date (disk={d} B, expected={d} B). Run `zig build` to update it.\n",
+                .{ html_path, existing_html.len, html_bytes.len },
             ) catch {};
             return error.BundleOutOfDate;
         }
@@ -400,7 +388,7 @@ fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
     } else {
         try appendSection(alloc, &buf, 5, &.{ 0x01, 0x00, opts.mem_pages });
     }
-    // Global section: 1 mutable i32 = 16384 (or 8192 if bad_stack_ptr)
+    // Global section: 1 mutable i32 = expected_stack_size (or half if bad_stack_ptr)
     if (opts.bad_stack_ptr) {
         try appendSection(alloc, &buf, 6, &.{ 0x01, 0x7F, 0x01, 0x41, 0x80, 0x40, 0x0B });
     } else {
@@ -429,7 +417,7 @@ fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
     }
     try appendSection(alloc, &buf, 7, exp.items);
 
-    // Code & Data sections (Data starts at 16384 unless testing violations)
+    // Code & Data sections (Data starts at expected_stack_size unless testing violations)
     try appendSection(alloc, &buf, 10, &.{ 0x05, 0x02, 0x00, 0x0B });
     if (opts.passive_then_bad_data) {
         const passive_and_bad = [_]u8{ 0x02, 0x01, 0x01, 0x2A, 0x00, 0x41, 0x80, 0x08, 0x0B, 0x01, 0x2A };
@@ -489,5 +477,4 @@ test "auditWasm accepts valid stack-first ABI and rejects violations" {
 
 test {
     _ = page;
-    _ = year;
 }

@@ -44,7 +44,7 @@ pub inline fn scanFactor(y: i32) i32 {
     return if ((y & 1) != 0) 7 else 8;
 }
 
-/// Compact 3-byte RGB triple for .rodata palettes.
+/// Compact RGB triple for .rodata palettes.
 pub const Rgb8 = struct {
     r: u8 = 0,
     g: u8 = 0,

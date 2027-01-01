@@ -1,11 +1,11 @@
 //! Build graph for asnadc.com (Zig, zero external dependencies).
 //!
 //! Main commands:
-//!   zig build [-Dyear=YYYY]       -> compiles demo.wasm, audits ABI, generates repo-root index.html (no zig-out/)
-//!   zig build check [-Dyear=YYYY] -> verifies repo-root index.html matches the audited build byte-for-byte
-//!   zig build audit               -> compiles demo.wasm and prints detailed Wasm ABI & size breakdown
-//!   zig build emit-wasm           -> exports raw demo.wasm to zig-out/demo.wasm for manual inspection
-//!   zig build test                -> runs bit-exact golden tests, packager/page/year tests, and fuzz smoke tests
+//!   zig build           -> compiles demo.wasm, audits ABI, generates repo-root index.html (no zig-out/)
+//!   zig build check     -> verifies repo-root index.html matches the audited build byte-for-byte
+//!   zig build audit     -> compiles demo.wasm and prints detailed Wasm ABI & size breakdown
+//!   zig build emit-wasm -> exports raw demo.wasm to zig-out/demo.wasm for manual inspection
+//!   zig build test      -> runs bit-exact golden tests, packager/page tests, and fuzz smoke tests
 //!   zig build test-all            -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager + fuzz smoke tests
 //!   zig build fuzz [-Dfuzz-filter=resize|engine|wasm] --fuzz=50000 -> coverage-guided fuzzing
 //!   zig build fmt-check           -> verifies Zig formatting across build.zig, src/, tests/, and tools/
@@ -50,12 +50,6 @@ pub fn build(b: *std.Build) void {
         @panic("-Dlto is only supported with -Dbackend=llvm");
     }
     const wasm_lto = wasm_lto_opt orelse .full;
-
-    const copyright_year = b.option(
-        []const u8,
-        "year",
-        "Optional 4-digit copyright year override (default: SOURCE_DATE_EPOCH or current UTC year)",
-    );
 
     const fuzz_optimize = b.option(
         std.builtin.Optimize,
@@ -118,10 +112,16 @@ pub fn build(b: *std.Build) void {
     // ------------------------------------------------------------------------
     // 2. Zero-dependency host ABI auditor & HTML packager (tools/package.zig)
     // ------------------------------------------------------------------------
+    const license_mod = b.createModule(.{
+        .root_source_file = b.path("LICENSE"),
+    });
     const pkg_mod = b.createModule(.{
         .root_source_file = b.path("tools/package.zig"),
         .target = host_target,
         .optimize = .safe,
+        .imports = &.{
+            .{ .name = "license", .module = license_mod },
+        },
     });
     const pkg_exe = b.addExecutable(.{
         .name = "package",
@@ -131,7 +131,6 @@ pub fn build(b: *std.Build) void {
     // Default `zig build` step: audits demo.wasm ABI and generates repo-root index.html directly.
     // Intermediate artifacts stay inside .zig-cache/ so no duplicate files are emitted in zig-out/.
     const pkg_run = b.addRunArtifact(pkg_exe);
-    applyYearArg(b, pkg_run, copyright_year);
     pkg_run.addFileArg(wasm_bin);
     const gen_html = pkg_run.addOutputFileArg("index.html");
 
@@ -142,7 +141,6 @@ pub fn build(b: *std.Build) void {
     // Explicit `zig build check` step: verifies repo-root index.html matches the audited build byte-for-byte.
     const check_run = b.addRunArtifact(pkg_exe);
     check_run.addArg("--check");
-    applyYearArg(b, check_run, copyright_year);
     check_run.addFileArg(wasm_bin);
     check_run.addFileArg(b.path("index.html"));
     const check_step = b.step("check", "Verify repo-root index.html matches the audited build byte-for-byte");
@@ -173,17 +171,20 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tools/package.zig"),
             .target = host_target,
             .optimize = host_optimize,
+            .imports = &.{
+                .{ .name = "license", .module = license_mod },
+            },
         }),
     });
     const run_pkg_tests = b.addRunArtifact(pkg_tests);
     test_step.dependOn(&run_pkg_tests.step);
 
-    const run_fuzz_smoke = addFuzzTests(b, host_target, fuzz_optimize, &.{});
+    const run_fuzz_smoke = addFuzzTests(b, host_target, fuzz_optimize, license_mod, &.{});
     test_step.dependOn(&run_fuzz_smoke.step);
 
     // Dedicated fuzz step: run with `zig build fuzz [-Dfuzz-filter=...] --fuzz=50000`.
     const run_fuzz = if (fuzz_filter) |f|
-        addFuzzTests(b, host_target, fuzz_optimize, &.{f})
+        addFuzzTests(b, host_target, fuzz_optimize, license_mod, &.{f})
     else
         run_fuzz_smoke;
     const fuzz_step = b.step("fuzz", "Run coverage-guided fuzz tests (use with --fuzz=50000)");
@@ -215,19 +216,6 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&fmt_check.step);
 }
 
-fn applyYearArg(
-    b: *std.Build,
-    run: *std.Build.Step.Run,
-    copyright_year: ?[]const u8,
-) void {
-    if (copyright_year) |y| {
-        run.addArg(b.fmt("--year={s}", .{y}));
-    } else {
-        // Without an explicit -Dyear, re-evaluate host clock / SOURCE_DATE_EPOCH on each build.
-        run.has_side_effects = true;
-    }
-}
-
 fn addGoldenTests(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -256,6 +244,7 @@ fn addFuzzTests(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.Optimize,
+    license_mod: *std.Build.Module,
     filters: []const []const u8,
 ) *std.Build.Step.Run {
     const pw_mod = b.createModule(.{
@@ -267,6 +256,9 @@ fn addFuzzTests(
         .root_source_file = b.path("tools/package.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{
+            .{ .name = "license", .module = license_mod },
+        },
     });
     const fuzz_mod = b.createModule(.{
         .root_source_file = b.path("tests/fuzz_tests.zig"),

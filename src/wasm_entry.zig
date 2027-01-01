@@ -14,7 +14,7 @@ fn minimalPanic(_: []const u8, _: ?usize) noreturn {
     @trap();
 }
 
-// Separate .bss allocations keep the 256 KiB pixel buffer and SimState at 0 bytes in .wasm.
+// Separate .bss allocations keep the pixel buffer and SimState out of the .wasm payload.
 var g_storage: pw.fb.FramebufferStorage = .{};
 var g_sim: pw.input.SimState = .{};
 var g_fb: pw.fb.Framebuffer = pw.fb.Framebuffer.init(&g_storage.pixels);

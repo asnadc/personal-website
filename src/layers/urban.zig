@@ -37,7 +37,7 @@ pub const FacadeStyle = enum(u8) {
     upper_gallery,
 };
 
-/// Compact 16-byte architectural material palette in .rodata.
+/// Compact architectural material palette in .rodata.
 pub const ArchPalette = struct {
     front: color.Rgb8,
     side: color.Rgb8,
@@ -79,7 +79,7 @@ inline fn facadeFromBits(v: u32) FacadeStyle {
 }
 
 /// Contiguous palette table indexed directly by `@backingInt(BiomeKind)`
-/// (power-of-2 stride 16 B -> zero pointer switch table in .rodata).
+/// (power-of-2 stride -> zero pointer switch table in .rodata).
 const palettes = [3]ArchPalette{
     // .valley (0)
     .{

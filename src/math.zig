@@ -41,7 +41,7 @@ pub inline fn maxF(a: f32, b: f32) f32 {
     return if (a > b) a else b;
 }
 
-/// Native Wasm MVP `f32.floor` (1-byte opcode) + saturating truncation.
+/// Native Wasm MVP `f32.floor` opcode + saturating truncation.
 pub inline fn floorI(x: f32) i32 {
     return @intFromFloat(@floor(x));
 }
@@ -75,7 +75,7 @@ pub fn smoothstep(edge0: f32, edge1: f32, x: f32) f32 {
     return u * u * (3.0 - 2.0 * u);
 }
 
-/// Native IEEE-754 f32.sqrt at both comptime and runtime (1-byte Wasm MVP opcode).
+/// Native IEEE-754 f32.sqrt at both comptime and runtime (Wasm MVP opcode).
 pub inline fn sqrtF(x: f32) f32 {
     if (x <= 0.0 or isNan(x)) return 0.0;
     return @sqrt(x);
