@@ -123,9 +123,11 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
     if (pkg.auditWasm(wasm_data)) |stats| {
         try std.testing.expectEqual(wasm_data.len, stats.total_bytes);
         try std.testing.expectEqual(pkg.expected_mem_pages, stats.mem_pages);
-        try std.testing.expectEqual(@as(u32, 6), stats.export_count);
+        try std.testing.expectEqual(@as(u32, pkg.expected_exports.len), stats.export_count);
         try std.testing.expectEqual(pkg.expected_stack_size, stats.stack_ptr);
-        try std.testing.expect(stats.min_data_offset >= stats.stack_ptr);
+        if (stats.min_data_offset) |min_off| {
+            try std.testing.expect(min_off >= stats.stack_ptr);
+        }
     } else |_| {}
 
     const sample_wasm = wasm_data[0..@min(wasm_data.len, 256)];

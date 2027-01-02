@@ -19,7 +19,7 @@ pub const AuditStats = struct {
     func_count: u32,
     mem_pages: u32,
     stack_ptr: i32,
-    min_data_offset: i32,
+    min_data_offset: ?i32,
     code_bytes: u32,
     data_bytes: u32,
     data_segments: u32,
@@ -36,11 +36,13 @@ pub const AuditError = error{
     TruncatedUleb,
     TruncatedSection,
     UnexpectedImportSection,
+    DuplicateFunctionSection,
     UnexpectedMemoryCount,
     TruncatedMemorySection,
     UnsupportedMemoryFlags,
     UnexpectedMemoryPages,
     TruncatedGlobalSection,
+    TrailingGlobalBytes,
     InvalidStackPointerGlobal,
     TruncatedDataSection,
     UnsupportedDataSegmentMode,
@@ -54,12 +56,12 @@ pub const AuditError = error{
     ExportKindMismatch,
 };
 
-const ExpectedExport = struct {
+pub const ExpectedExport = struct {
     name: []const u8,
     kind: u8,
 };
 
-const expected_exports = [_]ExpectedExport{
+pub const expected_exports = [_]ExpectedExport{
     .{ .name = "memory", .kind = 2 },
     .{ .name = "get_fb", .kind = 0 },
     .{ .name = "resize", .kind = 0 },
@@ -67,6 +69,53 @@ const expected_exports = [_]ExpectedExport{
     .{ .name = "on_key", .kind = 0 },
     .{ .name = "tick", .kind = 0 },
 };
+
+pub const CliMode = enum {
+    build,
+    audit_only,
+    check,
+};
+
+pub const CliArgs = struct {
+    mode: CliMode,
+    wasm_path: []const u8,
+    html_path: ?[]const u8,
+};
+
+pub fn parseCliArgs(args: []const []const u8) error{InvalidUsage}!CliArgs {
+    if (args.len < 2) return error.InvalidUsage;
+
+    var mode: CliMode = .build;
+    var pos: [2][]const u8 = undefined;
+    var pos_len: usize = 0;
+
+    for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "--audit-only")) {
+            if (mode != .build) return error.InvalidUsage;
+            mode = .audit_only;
+        } else if (std.mem.eql(u8, arg, "--check")) {
+            if (mode != .build) return error.InvalidUsage;
+            mode = .check;
+        } else if (std.mem.startsWith(u8, arg, "--")) {
+            return error.InvalidUsage;
+        } else {
+            if (pos_len >= pos.len) return error.InvalidUsage;
+            pos[pos_len] = arg;
+            pos_len += 1;
+        }
+    }
+
+    switch (mode) {
+        .audit_only => {
+            if (pos_len != 1) return error.InvalidUsage;
+            return .{ .mode = .audit_only, .wasm_path = pos[0], .html_path = null };
+        },
+        .build, .check => {
+            if (pos_len != 2) return error.InvalidUsage;
+            return .{ .mode = mode, .wasm_path = pos[0], .html_path = pos[1] };
+        },
+    }
+}
 
 const Cursor = struct {
     bytes: []const u8,
@@ -146,7 +195,7 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
         .func_count = 0,
         .mem_pages = 0,
         .stack_ptr = 0,
-        .min_data_offset = std.math.maxInt(i32),
+        .min_data_offset = null,
         .code_bytes = 0,
         .data_bytes = 0,
         .data_segments = 0,
@@ -155,6 +204,7 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
         .export_count = 0,
     };
 
+    var func_seen = false;
     var mem_seen: u32 = 0;
     var stack_global_seen = false;
     var found_mask: u8 = 0;
@@ -168,7 +218,16 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
         switch (sid) {
             0 => stats.custom_bytes += slen,
             2 => return error.UnexpectedImportSection,
-            3 => stats.func_count = try cur.readUleb32(sec_end),
+            3 => {
+                if (func_seen) return error.DuplicateFunctionSection;
+                const fc = try cur.readUleb32(sec_end);
+                for (0..fc) |_| {
+                    _ = try cur.readUleb32(sec_end);
+                }
+                if (cur.pos != sec_end) return error.TruncatedSection;
+                stats.func_count = fc;
+                func_seen = true;
+            },
             4 => stats.table_bytes += slen,
             5 => {
                 const mem_cnt = try cur.readUleb32(sec_end);
@@ -186,11 +245,12 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
             6 => {
                 if (stack_global_seen) return error.InvalidStackPointerGlobal;
                 const gcnt = try cur.readUleb32(sec_end);
-                if (gcnt < 1) return error.InvalidStackPointerGlobal;
+                if (gcnt != 1) return error.InvalidStackPointerGlobal;
                 const valtype = cur.readByte(sec_end) orelse return error.TruncatedGlobalSection;
                 const mut_flag = cur.readByte(sec_end) orelse return error.TruncatedGlobalSection;
                 if (valtype != 0x7F or mut_flag != 0x01) return error.InvalidStackPointerGlobal;
                 stats.stack_ptr = try cur.readI32ConstExpr(sec_end);
+                if (cur.pos != sec_end) return error.TrailingGlobalBytes;
                 stack_global_seen = true;
             },
             7 => {
@@ -230,7 +290,7 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
                     const mode = try cur.readUleb32(sec_end);
                     if (mode != 0) return error.UnsupportedDataSegmentMode;
                     const offset = try cur.readI32ConstExpr(sec_end);
-                    if (offset < stats.min_data_offset) {
+                    if (stats.min_data_offset == null or offset < stats.min_data_offset.?) {
                         stats.min_data_offset = offset;
                     }
                     const dlen = try cur.readUleb32(sec_end);
@@ -251,29 +311,54 @@ pub fn auditWasm(bytes: []const u8) AuditError!AuditStats {
     if (found_mask != full_mask) return error.MissingExport;
     if (mem_seen != 1 or stats.mem_pages != expected_mem_pages) return error.UnexpectedMemoryPages;
     if (!stack_global_seen or stats.stack_ptr != expected_stack_size) return error.InvalidStackPointerGlobal;
-    if (stats.data_segments > 0 and stats.min_data_offset < stats.stack_ptr) return error.DataOverlapsStack;
+    if (stats.min_data_offset) |min_off| {
+        if (min_off < stats.stack_ptr) return error.DataOverlapsStack;
+    }
 
     return stats;
 }
 
 pub fn formatAuditReport(alloc: std.mem.Allocator, stats: AuditStats) ![]u8 {
     const kib = @as(f64, @floatFromInt(stats.total_bytes)) / 1024.0;
+    if (stats.min_data_offset) |min_off| {
+        return alloc.print(
+            "Wasm audit OK: {d} B ({d:.2} KiB), {d} funcs, Code={d} B, Data={d} B ({d} segs, off>={d}), stack={d} B, Table={d} B, Custom={d} B, mem={d} pages\n",
+            .{
+                stats.total_bytes,
+                kib,
+                stats.func_count,
+                stats.code_bytes,
+                stats.data_bytes,
+                stats.data_segments,
+                min_off,
+                stats.stack_ptr,
+                stats.table_bytes,
+                stats.custom_bytes,
+                stats.mem_pages,
+            },
+        );
+    }
     return alloc.print(
-        "Wasm audit OK: {d} B ({d:.2} KiB), {d} funcs, Code={d} B, Data={d} B ({d} segs, off>={d}), stack={d} B, Table={d} B, Custom={d} B, mem={d} pages\n",
+        "Wasm audit OK: {d} B ({d:.2} KiB), {d} funcs, Code={d} B, Data={d} B (0 segs), stack={d} B, Table={d} B, Custom={d} B, mem={d} pages\n",
         .{
             stats.total_bytes,
             kib,
             stats.func_count,
             stats.code_bytes,
             stats.data_bytes,
-            stats.data_segments,
-            stats.min_data_offset,
             stats.stack_ptr,
             stats.table_bytes,
             stats.custom_bytes,
             stats.mem_pages,
         },
     );
+}
+
+fn readFileBounded(io: std.Io, alloc: std.mem.Allocator, path: []const u8, max_bytes: usize) ![]const u8 {
+    const buf = try alloc.alloc(u8, max_bytes + 1);
+    const data = try std.Io.Dir.cwd().readFile(io, path, buf);
+    if (data.len > max_bytes) return error.FileTooLarge;
+    return data;
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -286,40 +371,11 @@ pub fn main(init: std.process.Init) !void {
         try argv.append(arena, arg);
     }
 
-    if (argv.items.len < 2) return error.InvalidUsage;
-
-    const Mode = enum { build, audit_only, check };
-    var mode: Mode = .build;
-    var pos_args: std.ArrayList([]const u8) = .empty;
-
-    for (argv.items[1..]) |arg| {
-        if (std.mem.eql(u8, arg, "--audit-only")) {
-            if (mode != .build) return error.InvalidUsage;
-            mode = .audit_only;
-        } else if (std.mem.eql(u8, arg, "--check")) {
-            if (mode != .build) return error.InvalidUsage;
-            mode = .check;
-        } else if (std.mem.startsWith(u8, arg, "--")) {
-            return error.InvalidUsage;
-        } else {
-            try pos_args.append(arena, arg);
-        }
-    }
-
-    const positional = pos_args.items;
-    switch (mode) {
-        .audit_only => if (positional.len != 1) return error.InvalidUsage,
-        .build, .check => if (positional.len != 2) return error.InvalidUsage,
-    }
-
-    const wasm_path = positional[0];
-    const max_wasm = 512 * 1024;
-    const wasm_buf = try arena.alloc(u8, max_wasm);
-    const wasm_bytes = try std.Io.Dir.cwd().readFile(io, wasm_path, wasm_buf);
-
+    const cli = try parseCliArgs(argv.items);
+    const wasm_bytes = try readFileBounded(io, arena, cli.wasm_path, 512 * 1024);
     const stats = try auditWasm(wasm_bytes);
 
-    if (mode == .audit_only) {
+    if (cli.mode == .audit_only) {
         const report = try formatAuditReport(arena, stats);
         var out_buf: [512]u8 = undefined;
         var w = std.Io.File.stdout().writer(io, &out_buf);
@@ -329,13 +385,11 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    const html_path = positional[1];
+    const html_path = cli.html_path.?;
     const html_bytes = try page.renderHtml(arena, wasm_bytes);
 
-    if (mode == .check) {
-        const max_html = 1024 * 1024;
-        const existing_buf = try arena.alloc(u8, max_html);
-        const existing_html = try std.Io.Dir.cwd().readFile(io, html_path, existing_buf);
+    if (cli.mode == .check) {
+        const existing_html = try readFileBounded(io, arena, html_path, 1024 * 1024);
         if (!std.mem.eql(u8, existing_html, html_bytes)) {
             var err_w = std.Io.File.stderr().writer(io, &.{});
             err_w.interface.print(
@@ -351,7 +405,7 @@ pub fn main(init: std.process.Init) !void {
 }
 
 // ============================================================================
-// Unit tests for Wasm ABI auditor and HTML packager
+// Unit tests for Wasm ABI auditor, CLI argument parsing, and HTML packager
 // ============================================================================
 
 fn appendSection(alloc: std.mem.Allocator, out: *std.ArrayList(u8), id: u8, payload: []const u8) !void {
@@ -365,9 +419,14 @@ const SyntheticOpts = struct {
     mem_pages: u8 = @intCast(expected_mem_pages),
     mem_max_pages: ?u8 = null,
     include_import: bool = false,
+    duplicate_func_section: bool = false,
+    truncated_func_section: bool = false,
     extra_export: bool = false,
     bad_stack_ptr: bool = false,
+    extra_global: bool = false,
+    trailing_global_bytes: bool = false,
     duplicate_global: bool = false,
+    omit_data: bool = false,
     data_in_stack: bool = false,
     passive_then_bad_data: bool = false,
 };
@@ -381,16 +440,27 @@ fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
         try appendSection(alloc, &buf, 2, &.{ 0x01, 0x01, 'e', 0x01, 'f', 0x00, 0x00 });
     }
     // Function section: 5 functions
-    try appendSection(alloc, &buf, 3, &.{ 0x05, 0x00, 0x00, 0x00, 0x00, 0x00 });
+    if (opts.truncated_func_section) {
+        try appendSection(alloc, &buf, 3, &.{ 0x05, 0x00, 0x00 });
+    } else {
+        try appendSection(alloc, &buf, 3, &.{ 0x05, 0x00, 0x00, 0x00, 0x00, 0x00 });
+    }
+    if (opts.duplicate_func_section) {
+        try appendSection(alloc, &buf, 3, &.{ 0x01, 0x00 });
+    }
     // Memory section: 1 memory, min=mem_pages, optional max=mem_max_pages
     if (opts.mem_max_pages) |max_p| {
         try appendSection(alloc, &buf, 5, &.{ 0x01, 0x01, opts.mem_pages, max_p });
     } else {
         try appendSection(alloc, &buf, 5, &.{ 0x01, 0x00, opts.mem_pages });
     }
-    // Global section: 1 mutable i32 = expected_stack_size (or half if bad_stack_ptr)
+    // Global section: 1 mutable i32 = expected_stack_size (or variants for rejection tests)
     if (opts.bad_stack_ptr) {
         try appendSection(alloc, &buf, 6, &.{ 0x01, 0x7F, 0x01, 0x41, 0x80, 0x40, 0x0B });
+    } else if (opts.extra_global) {
+        try appendSection(alloc, &buf, 6, &.{ 0x02, 0x7F, 0x01, 0x41, 0x80, 0x80, 0x01, 0x0B, 0x7F, 0x00, 0x41, 0x00, 0x0B });
+    } else if (opts.trailing_global_bytes) {
+        try appendSection(alloc, &buf, 6, &.{ 0x01, 0x7F, 0x01, 0x41, 0x80, 0x80, 0x01, 0x0B, 0xFF });
     } else {
         try appendSection(alloc, &buf, 6, &.{ 0x01, 0x7F, 0x01, 0x41, 0x80, 0x80, 0x01, 0x0B });
     }
@@ -419,13 +489,15 @@ fn buildSyntheticWasm(alloc: std.mem.Allocator, opts: SyntheticOpts) ![]u8 {
 
     // Code & Data sections (Data starts at expected_stack_size unless testing violations)
     try appendSection(alloc, &buf, 10, &.{ 0x05, 0x02, 0x00, 0x0B });
-    if (opts.passive_then_bad_data) {
-        const passive_and_bad = [_]u8{ 0x02, 0x01, 0x01, 0x2A, 0x00, 0x41, 0x80, 0x08, 0x0B, 0x01, 0x2A };
-        try appendSection(alloc, &buf, 11, &passive_and_bad);
-    } else if (opts.data_in_stack) {
-        try appendSection(alloc, &buf, 11, &.{ 0x01, 0x00, 0x41, 0x80, 0x08, 0x0B, 0x01, 0x2A });
-    } else {
-        try appendSection(alloc, &buf, 11, &.{ 0x01, 0x00, 0x41, 0x80, 0x80, 0x01, 0x0B, 0x01, 0x2A });
+    if (!opts.omit_data) {
+        if (opts.passive_then_bad_data) {
+            const passive_and_bad = [_]u8{ 0x02, 0x01, 0x01, 0x2A, 0x00, 0x41, 0x80, 0x08, 0x0B, 0x01, 0x2A };
+            try appendSection(alloc, &buf, 11, &passive_and_bad);
+        } else if (opts.data_in_stack) {
+            try appendSection(alloc, &buf, 11, &.{ 0x01, 0x00, 0x41, 0x80, 0x08, 0x0B, 0x01, 0x2A });
+        } else {
+            try appendSection(alloc, &buf, 11, &.{ 0x01, 0x00, 0x41, 0x80, 0x80, 0x01, 0x0B, 0x01, 0x2A });
+        }
     }
     return buf.toOwnedSlice(alloc);
 }
@@ -439,11 +511,27 @@ test "auditWasm accepts valid stack-first ABI and rejects violations" {
     try std.testing.expectEqual(@as(u32, 5), stats.func_count);
     try std.testing.expectEqual(expected_mem_pages, stats.mem_pages);
     try std.testing.expectEqual(expected_stack_size, stats.stack_ptr);
-    try std.testing.expectEqual(expected_stack_size, stats.min_data_offset);
+    try std.testing.expectEqual(@as(?i32, expected_stack_size), stats.min_data_offset);
     try std.testing.expectEqual(@as(u32, expected_exports.len), stats.export_count);
     try std.testing.expectEqual(@as(u32, 1), stats.data_segments);
     try std.testing.expectEqual(@as(u32, 0), stats.table_bytes);
     try std.testing.expectEqual(@as(u32, 0), stats.custom_bytes);
+
+    const report_with_data = try formatAuditReport(alloc, stats);
+    defer alloc.free(report_with_data);
+    var off_buf: [32]u8 = undefined;
+    const expected_off = try std.fmt.bufPrint(&off_buf, "1 segs, off>={d}", .{expected_stack_size});
+    try std.testing.expect(std.mem.find(u8, report_with_data, expected_off) != null);
+
+    const valid_no_data = try buildSyntheticWasm(alloc, .{ .omit_data = true });
+    defer alloc.free(valid_no_data);
+    const no_data_stats = try auditWasm(valid_no_data);
+    try std.testing.expectEqual(@as(u32, 0), no_data_stats.data_segments);
+    try std.testing.expectEqual(@as(?i32, null), no_data_stats.min_data_offset);
+
+    const report_no_data = try formatAuditReport(alloc, no_data_stats);
+    defer alloc.free(report_no_data);
+    try std.testing.expect(std.mem.find(u8, report_no_data, "Data=0 B (0 segs),") != null);
 
     const valid_pages: u8 = @intCast(expected_mem_pages);
     const bounded_ok = try buildSyntheticWasm(alloc, .{ .mem_max_pages = valid_pages });
@@ -456,10 +544,14 @@ test "auditWasm accepts valid stack-first ABI and rejects violations" {
     };
     const rejections = [_]RejectionCase{
         .{ .opts = .{ .include_import = true }, .expected = error.UnexpectedImportSection },
+        .{ .opts = .{ .duplicate_func_section = true }, .expected = error.DuplicateFunctionSection },
+        .{ .opts = .{ .truncated_func_section = true }, .expected = error.TruncatedUleb },
         .{ .opts = .{ .mem_pages = valid_pages + 1 }, .expected = error.UnexpectedMemoryPages },
         .{ .opts = .{ .mem_max_pages = valid_pages + 1 }, .expected = error.UnexpectedMemoryPages },
         .{ .opts = .{ .extra_export = true }, .expected = error.ExportCountMismatch },
         .{ .opts = .{ .bad_stack_ptr = true }, .expected = error.InvalidStackPointerGlobal },
+        .{ .opts = .{ .extra_global = true }, .expected = error.InvalidStackPointerGlobal },
+        .{ .opts = .{ .trailing_global_bytes = true }, .expected = error.TrailingGlobalBytes },
         .{ .opts = .{ .duplicate_global = true }, .expected = error.InvalidStackPointerGlobal },
         .{ .opts = .{ .data_in_stack = true }, .expected = error.DataOverlapsStack },
         .{ .opts = .{ .passive_then_bad_data = true }, .expected = error.UnsupportedDataSegmentMode },
@@ -473,6 +565,37 @@ test "auditWasm accepts valid stack-first ABI and rejects violations" {
     try std.testing.expectError(error.TooSmall, auditWasm("abc"));
     try std.testing.expectError(error.InvalidMagicOrVersion, auditWasm("notwasm!"));
     try std.testing.expectError(error.TruncatedSection, auditWasm(valid[0 .. valid.len - 2]));
+}
+
+test "parseCliArgs validates modes, positional counts, and conflicting flags" {
+    const build_cli = try parseCliArgs(&.{ "package", "demo.wasm", "index.html" });
+    try std.testing.expectEqual(CliMode.build, build_cli.mode);
+    try std.testing.expectEqualStrings("demo.wasm", build_cli.wasm_path);
+    try std.testing.expectEqualStrings("index.html", build_cli.html_path.?);
+
+    const audit_cli = try parseCliArgs(&.{ "package", "--audit-only", "demo.wasm" });
+    try std.testing.expectEqual(CliMode.audit_only, audit_cli.mode);
+    try std.testing.expectEqualStrings("demo.wasm", audit_cli.wasm_path);
+    try std.testing.expectEqual(@as(?[]const u8, null), audit_cli.html_path);
+
+    const check_cli = try parseCliArgs(&.{ "package", "--check", "demo.wasm", "index.html" });
+    try std.testing.expectEqual(CliMode.check, check_cli.mode);
+    try std.testing.expectEqualStrings("demo.wasm", check_cli.wasm_path);
+    try std.testing.expectEqualStrings("index.html", check_cli.html_path.?);
+
+    const bad_cases = [_][]const []const u8{
+        &.{"package"},
+        &.{ "package", "demo.wasm" },
+        &.{ "package", "demo.wasm", "index.html", "extra" },
+        &.{ "package", "--audit-only" },
+        &.{ "package", "--audit-only", "demo.wasm", "index.html" },
+        &.{ "package", "--check", "demo.wasm" },
+        &.{ "package", "--audit-only", "--check", "demo.wasm" },
+        &.{ "package", "--unknown", "demo.wasm", "index.html" },
+    };
+    for (bad_cases) |argv| {
+        try std.testing.expectError(error.InvalidUsage, parseCliArgs(argv));
+    }
 }
 
 test {
