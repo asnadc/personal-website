@@ -141,3 +141,84 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
 test "fuzz wasm ABI auditor and HTML packager" {
     try std.testing.fuzz({}, fuzzWasmAuditorAndPackager, .{});
 }
+
+fn fuzzGfx3dRasterAndMesh(_: void, smith: *std.testing.Smith) !void {
+    const g3d = pw.gfx3d;
+    var storage: pw.fb.FramebufferStorage = .{};
+    var fb = pw.fb.Framebuffer.init(&storage.pixels);
+
+    // Fuzz raw triangle rasterization with arbitrary bit-cast floats
+    const p0: g3d.ScreenPoint = .{
+        .x = @bitCast(smith.value(u32)),
+        .y = @bitCast(smith.value(u32)),
+        .z = @bitCast(smith.value(u32)),
+    };
+    const p1: g3d.ScreenPoint = .{
+        .x = @bitCast(smith.value(u32)),
+        .y = @bitCast(smith.value(u32)),
+        .z = @bitCast(smith.value(u32)),
+    };
+    const p2: g3d.ScreenPoint = .{
+        .x = @bitCast(smith.value(u32)),
+        .y = @bitCast(smith.value(u32)),
+        .z = @bitCast(smith.value(u32)),
+    };
+    const col: pw.color.ColorF = .{
+        .r = @bitCast(smith.value(u32)),
+        .g = @bitCast(smith.value(u32)),
+        .b = @bitCast(smith.value(u32)),
+    };
+    g3d.fillTriangleDithered(&fb, p0, p1, p2, col, smith.value(i32));
+
+    // Fuzz full 3D rotation, projection, shading, and mesh rendering
+    const rot = g3d.Mat3.fromEuler(
+        @bitCast(smith.value(u32)),
+        @bitCast(smith.value(u32)),
+        @bitCast(smith.value(u32)),
+    );
+    try std.testing.expectEqual(@as(usize, 9), try helpers.auditFiniteFloats(rot));
+
+    const cam: g3d.Camera = .{
+        .origin_x = @floatFromInt(@divTrunc(fb.width(), 2)),
+        .origin_y = @floatFromInt(@divTrunc(fb.height(), 2)),
+        .focal = @bitCast(smith.value(u32)),
+        .near_z = @bitCast(smith.value(u32)),
+    };
+    const pos: g3d.Vec3 = .{
+        .x = @bitCast(smith.value(u32)),
+        .y = @bitCast(smith.value(u32)),
+        .z = @bitCast(smith.value(u32)),
+    };
+    const scale_val: f32 = @bitCast(smith.value(u32));
+
+    const verts = [_]g3d.Vec3{
+        .{ .x = 0.0, .y = 0.8, .z = 1.0 },
+        .{ .x = 1.0, .y = -0.3, .z = -0.8 },
+        .{ .x = -1.0, .y = -0.3, .z = -0.8 },
+        .{ .x = 0.0, .y = -0.4, .z = 0.4 },
+    };
+    const tris = [_]g3d.Tri{
+        .{ .a = 0, .b = 1, .c = 2, .mat = 0 },
+        .{ .a = 0, .b = 3, .c = 1, .mat = 1 },
+        .{ .a = 0, .b = 2, .c = 3, .mat = 1 },
+    };
+    const mats = [_]g3d.Material{
+        .{ .base = .{ .r = 120, .g = 180, .b = 240 }, .spec = 180, .shininess_pow2 = 3 },
+        .{ .base = .{ .r = 200, .g = 90, .b = 60 }, .spec = 64, .emissive = 40, .double_sided = true },
+    };
+    const rig: g3d.LightRig = .{
+        .key_dir = .{ .x = 0.4, .y = 0.8, .z = -0.4 },
+        .key_color = .{ .r = 1.0, .g = 0.9, .b = 0.8 },
+        .sky_color = .{ .r = 0.3, .g = 0.4, .b = 0.6 },
+        .ground_color = .{ .r = 0.1, .g = 0.15, .b = 0.2 },
+        .rim_color = .{ .r = 30.0, .g = 70.0, .b = 110.0 },
+        .thruster_pos = pos,
+        .thruster_color = .{ .r = 0.2, .g = 0.7, .b = 1.0 },
+    };
+
+    g3d.renderMesh(8, 8, &fb, &cam, &rot, pos, scale_val, &verts, &tris, &mats, &rig, 2);
+}
+
+test "fuzz gfx3d triangle rasterizer and mesh pipeline" {
+    try std.testing.fuzz({}, fuzzGfx3dRasterAndMesh, .{});
+}

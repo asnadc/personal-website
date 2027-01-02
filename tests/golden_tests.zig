@@ -425,3 +425,7 @@ test "full engine 150-tick simulation and unresized birth state" {
         try expectFbHash(&eng.fb, 0xACD2_8F81_4DFF_2194);
     }
 }
+
+test {
+    _ = @import("gfx3d_tests.zig");
+}
