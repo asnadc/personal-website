@@ -8,7 +8,7 @@
 //!   zig build test      -> runs bit-exact golden tests, packager/page tests, and fuzz smoke tests
 //!   zig build test-all            -> runs golden tests across Debug + ReleaseSafe + ReleaseFast + packager + fuzz smoke tests
 //!   zig build fuzz [-Dfuzz-filter=resize|engine|wasm] --fuzz=50000 -> coverage-guided fuzzing
-//!   zig build fmt-check           -> verifies Zig formatting across build.zig, src/, tests/, and tools/
+//!   zig build fmt-check           -> verifies Zig formatting across build.zig, build.zig.zon, src/, tests/, and tools/
 //!   zig build -Dbackend=llvm|self_hosted|auto [-Dlto=full|thin|none] audit -> benchmark codegen/LTO
 
 const std = @import("std");
@@ -115,14 +115,7 @@ pub fn build(b: *std.Build) void {
     const license_mod = b.createModule(.{
         .root_source_file = b.path("LICENSE"),
     });
-    const pkg_mod = b.createModule(.{
-        .root_source_file = b.path("tools/package.zig"),
-        .target = host_target,
-        .optimize = .safe,
-        .imports = &.{
-            .{ .name = "license", .module = license_mod },
-        },
-    });
+    const pkg_mod = createPackageModule(b, host_target, .safe, license_mod);
     const pkg_exe = b.addExecutable(.{
         .name = "package",
         .root_module = pkg_mod,
@@ -167,14 +160,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_golden.step);
 
     const pkg_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/package.zig"),
-            .target = host_target,
-            .optimize = host_optimize,
-            .imports = &.{
-                .{ .name = "license", .module = license_mod },
-            },
-        }),
+        .root_module = createPackageModule(b, host_target, host_optimize, license_mod),
     });
     const run_pkg_tests = b.addRunArtifact(pkg_tests);
     test_step.dependOn(&run_pkg_tests.step);
@@ -216,16 +202,40 @@ pub fn build(b: *std.Build) void {
     fmt_step.dependOn(&fmt_check.step);
 }
 
+fn createEngineModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.Optimize,
+) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
+fn createPackageModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.Optimize,
+    license_mod: *std.Build.Module,
+) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("tools/package.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "license", .module = license_mod },
+        },
+    });
+}
+
 fn addGoldenTests(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.Optimize,
 ) *std.Build.Step.Run {
-    const pw_mod = b.createModule(.{
-        .root_source_file = b.path("src/root.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const pw_mod = createEngineModule(b, target, optimize);
     const test_mod = b.createModule(.{
         .root_source_file = b.path("tests/golden_tests.zig"),
         .target = target,
@@ -247,19 +257,8 @@ fn addFuzzTests(
     license_mod: *std.Build.Module,
     filters: []const []const u8,
 ) *std.Build.Step.Run {
-    const pw_mod = b.createModule(.{
-        .root_source_file = b.path("src/root.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    const pkg_mod = b.createModule(.{
-        .root_source_file = b.path("tools/package.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "license", .module = license_mod },
-        },
-    });
+    const pw_mod = createEngineModule(b, target, optimize);
+    const pkg_mod = createPackageModule(b, target, optimize, license_mod);
     const fuzz_mod = b.createModule(.{
         .root_source_file = b.path("tests/fuzz_tests.zig"),
         .target = target,

@@ -1,6 +1,6 @@
 //! Complete bit-exact verification & golden oracle test suite
-//! (25+ comptime proofs + unit tests + 21 layer checkpoints + 12 golden frames
-//!  + 150-tick simulation + Zig comptime reflection audits).
+//! (comptime proofs, unit tests, layer checkpoints, full golden frames,
+//!  150-tick simulation, and Zig comptime reflection audits).
 
 const std = @import("std");
 const pw = @import("pw");
@@ -59,8 +59,8 @@ comptime {
     std.debug.assert(pw.color.applyScan(-10, 7) == 0);
     std.debug.assert(pw.color.applyScan(255, 7) == ((255 * 7) >> 3));
 
-    const valley = pw.scene.FrameCtx.make(320, 180, 8.0, 8.0, 0.0, 0.0);
-    std.debug.assert(valley.horizon == 104);
+    const valley = pw.scene.FrameCtx.make(pw.config.base_w, pw.config.base_h, 8.0, 8.0, 0.0, 0.0);
+    std.debug.assert(valley.horizon == pw.config.base_horizon);
     std.debug.assert(fbits(valley.curve) == 0x3FB8_F0FC);
     std.debug.assert(fbits(valley.curve_drift) == 0x3FED_0123);
     std.debug.assert(fbits(valley.sun_x) == 0x4362_BDF5);
@@ -133,15 +133,15 @@ test "math and color bit-exact primitives" {
 test "framebuffer resize, hysteresis, clipping, and blending" {
     const ResizeCase = struct { vw: i32, vh: i32, exp_w: i32, exp_h: i32 };
     const cases = [_]ResizeCase{
-        .{ .vw = 1920, .vh = 1080, .exp_w = 320, .exp_h = 180 },
-        .{ .vw = 2560, .vh = 1080, .exp_w = 320, .exp_h = 180 },
+        .{ .vw = 1920, .vh = 1080, .exp_w = pw.config.base_w, .exp_h = pw.config.base_h },
+        .{ .vw = 2560, .vh = 1080, .exp_w = pw.config.base_w, .exp_h = pw.config.base_h },
         .{ .vw = 800, .vh = 800, .exp_w = 240, .exp_h = 240 },
         .{ .vw = 390, .vh = 844, .exp_w = 162, .exp_h = 352 },
-        .{ .vw = 200, .vh = 1000, .exp_w = 84, .exp_h = 420 },
+        .{ .vw = 200, .vh = 1000, .exp_w = 84, .exp_h = pw.config.max_h },
         .{ .vw = 1, .vh = 1, .exp_w = 240, .exp_h = 240 },
         .{ .vw = 0, .vh = -5, .exp_w = 240, .exp_h = 240 },
         .{ .vw = 1, .vh = std.math.maxInt(i32), .exp_w = pw.config.min_dim, .exp_h = pw.config.max_h },
-        .{ .vw = std.math.maxInt(i32), .vh = 1, .exp_w = 320, .exp_h = 180 },
+        .{ .vw = std.math.maxInt(i32), .vh = 1, .exp_w = pw.config.base_w, .exp_h = pw.config.base_h },
     };
 
     var storage: pw.fb.FramebufferStorage = .{};
@@ -236,7 +236,7 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
         sim.onPtr(1, 1, -inf_v, inf_v, 390.0, 844.0);
         try std.testing.expect(sim.advance(0.016));
         try std.testing.expect(pw.math.isFinite(sim.steer) and pw.math.isFinite(sim.throttle));
-        sim.onPtr(0, 2, nan_v, 10.0, 320.0, 180.0);
+        sim.onPtr(0, 2, nan_v, 10.0, @floatFromInt(pw.config.base_w), @floatFromInt(pw.config.base_h));
         try std.testing.expect(pw.math.isFinite(sim.steer));
         try std.testing.expectEqual(@as(usize, 11), try helpers.auditFiniteFloats(sim));
 
@@ -260,7 +260,7 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
     }
     try std.testing.expect(pw.scene.BiomeWeights.at(-10.0).eql(pw.scene.BiomeWeights.at(0.0)));
 
-    const trans = pw.scene.FrameCtx.make(320, 180, 13.0, 13.0, 0.2, 0.0);
+    const trans = pw.scene.FrameCtx.make(pw.config.base_w, pw.config.base_h, 13.0, 13.0, 0.2, 0.0);
     try std.testing.expectEqual(@as(u32, 0x3F00_0000), fbits(trans.weights.valley));
     try std.testing.expectEqual(@as(u32, 0x3F00_0000), fbits(trans.weights.coast));
     try std.testing.expectEqual(@as(u32, 0x3EAC_B28A), fbits(trans.curve));
@@ -392,7 +392,8 @@ test "full engine 150-tick simulation and unresized birth state" {
         var owned: pw.engine.OwnedEngine = .{};
         owned.initInPlace();
         const eng = &owned.engine;
-        try std.testing.expectEqual((@as(u32, 320) << 16) | 180, eng.resize(1920, 1080));
+        const expected_base_packed = (@as(u32, @intCast(pw.config.base_w)) << 16) | @as(u32, @intCast(pw.config.base_h));
+        try std.testing.expectEqual(expected_base_packed, eng.resize(1920, 1080));
 
         var rendered: i32 = 0;
         eng.onKey(1, 1);
@@ -419,8 +420,8 @@ test "full engine 150-tick simulation and unresized birth state" {
         owned.initInPlace();
         const eng = &owned.engine;
         try std.testing.expectEqual(@as(i32, 1), eng.tick(0.05));
-        try std.testing.expectEqual(@as(i32, 320), eng.fb.width());
-        try std.testing.expectEqual(@as(i32, 180), eng.fb.height());
+        try std.testing.expectEqual(pw.config.base_w, eng.fb.width());
+        try std.testing.expectEqual(pw.config.base_h, eng.fb.height());
         try expectFbHash(&eng.fb, 0xACD2_8F81_4DFF_2194);
     }
 }
