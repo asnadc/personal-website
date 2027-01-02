@@ -82,12 +82,14 @@ test "math and color bit-exact primitives" {
     const nan_v = std.math.nan(f32);
     const inf_v = std.math.inf(f32);
 
-    try std.testing.expect(pw.math.isNan(nan_v));
     try std.testing.expect(!pw.math.isFinite(nan_v));
     try std.testing.expect(!pw.math.isFinite(inf_v));
     try std.testing.expect(!pw.math.isFinite(-inf_v));
     try std.testing.expect(pw.math.isFinite(0.0));
     try std.testing.expectEqual(@as(u32, 0x0000_0000), fbits(pw.math.sqrtF(nan_v)));
+    try std.testing.expectEqual(@as(u32, 0x0000_0000), fbits(pw.math.sqrtF(-inf_v)));
+    try std.testing.expectEqual(@as(u32, 0x0000_0000), fbits(pw.math.sqrtF(-0.0)));
+    try std.testing.expectEqual(@as(u32, 0x0000_0000), fbits(pw.math.sqrtF(0.0)));
 
     try std.testing.expectEqual(@as(i32, 2), pw.math.floorI(2.9));
     try std.testing.expectEqual(@as(i32, -3), pw.math.floorI(-2.1));
@@ -108,6 +110,12 @@ test "math and color bit-exact primitives" {
     const base = pw.color.Abgr.fromRgb(100, 200, 50);
     try std.testing.expect(base.blendAdd(200, 100, -80).eql(pw.color.Abgr.fromRgb(255, 255, 0)));
     try std.testing.expect(base.blendAlpha(200, 100, 150, 0.5).eql(pw.color.Abgr.fromRgb(150, 150, 100)));
+    try std.testing.expect(base.blendAlpha(200, 100, 150, 0.0).eql(base));
+    try std.testing.expect(base.blendAlpha(200, 100, 150, -0.5).eql(base));
+    try std.testing.expect(base.blendAlpha(200, 100, 150, nan_v).eql(base));
+    try std.testing.expect(base.blendAlpha(200, 100, 150, -inf_v).eql(base));
+    try std.testing.expect(base.blendAlpha(200, 100, 150, 1.5).eql(pw.color.Abgr.fromRgb(200, 100, 150)));
+    try std.testing.expect(base.blendAlpha(200, 100, 150, inf_v).eql(pw.color.Abgr.fromRgb(200, 100, 150)));
 
     const sat_vals = [_]i32{ -1000, -1, 0, 1, 127, 255, 256, 10_000 };
     for (sat_vals) |v| {
@@ -132,7 +140,7 @@ test "framebuffer resize, hysteresis, clipping, and blending" {
         .{ .vw = 200, .vh = 1000, .exp_w = 84, .exp_h = 420 },
         .{ .vw = 1, .vh = 1, .exp_w = 240, .exp_h = 240 },
         .{ .vw = 0, .vh = -5, .exp_w = 240, .exp_h = 240 },
-        .{ .vw = 1, .vh = std.math.maxInt(i32), .exp_w = 64, .exp_h = 420 },
+        .{ .vw = 1, .vh = std.math.maxInt(i32), .exp_w = pw.config.min_dim, .exp_h = pw.config.max_h },
         .{ .vw = std.math.maxInt(i32), .vh = 1, .exp_w = 320, .exp_h = 180 },
     };
 
@@ -179,6 +187,16 @@ test "framebuffer resize, hysteresis, clipping, and blending" {
         try std.testing.expectEqual(pw.color.Abgr.fromRgb(100, 50, 25).toU32(), f.atConst(0, 0));
         f.blendAlpha(0, 0, 200, 150, 125, 0.5);
         try std.testing.expectEqual(pw.color.Abgr.fromRgb(150, 100, 75).toU32(), f.atConst(0, 0));
+        const nan_v = std.math.nan(f32);
+        const inf_v = std.math.inf(f32);
+        const before_blend = f.atConst(0, 0);
+        f.blendAlpha(0, 0, 255, 255, 255, 0.0);
+        f.blendAlpha(0, 0, 255, 255, 255, -0.5);
+        f.blendAlpha(0, 0, 255, 255, 255, nan_v);
+        f.blendAlpha(0, 0, 255, 255, 255, -inf_v);
+        try std.testing.expectEqual(before_blend, f.atConst(0, 0));
+        f.blendAlpha(0, 0, 220, 120, 60, inf_v);
+        try std.testing.expectEqual(pw.color.Abgr.fromRgb(220, 120, 60).toU32(), f.atConst(0, 0));
     }
 }
 
@@ -221,6 +239,15 @@ test "input 150-tick oracle, non-finite pointer guard, and scene FrameCtx oracle
         sim.onPtr(0, 2, nan_v, 10.0, 320.0, 180.0);
         try std.testing.expect(pw.math.isFinite(sim.steer));
         try std.testing.expectEqual(@as(usize, 11), try helpers.auditFiniteFloats(sim));
+
+        var sim_dt: pw.input.SimState = .{};
+        try std.testing.expect(sim_dt.advance(nan_v));
+        try std.testing.expectEqual(@as(f32, 0.0), sim_dt.elapsed);
+        try std.testing.expect(!sim_dt.advance(-0.5));
+        try std.testing.expect(!sim_dt.advance(-inf_v));
+        try std.testing.expect(sim_dt.advance(inf_v));
+        try std.testing.expectEqual(@as(f32, 0.1), sim_dt.elapsed);
+        try std.testing.expectEqual(@as(usize, 11), try helpers.auditFiniteFloats(sim_dt));
     }
 
     var step: i32 = -5;

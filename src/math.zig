@@ -7,10 +7,6 @@
 const std = @import("std");
 const config = @import("config.zig");
 
-pub inline fn isNan(x: f32) bool {
-    return (@as(u32, @bitCast(x)) & 0x7FFF_FFFF) > 0x7F80_0000;
-}
-
 pub inline fn isFinite(x: f32) bool {
     return (@as(u32, @bitCast(x)) & 0x7F80_0000) != 0x7F80_0000;
 }
@@ -77,7 +73,7 @@ pub fn smoothstep(edge0: f32, edge1: f32, x: f32) f32 {
 
 /// Native IEEE-754 f32.sqrt at both comptime and runtime (Wasm MVP opcode).
 pub inline fn sqrtF(x: f32) f32 {
-    if (x <= 0.0 or isNan(x)) return 0.0;
+    if (!(x > 0.0)) return 0.0;
     return @sqrt(x);
 }
 

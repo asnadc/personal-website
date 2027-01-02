@@ -23,8 +23,8 @@ fn fuzzResizeInvariants(_: void, smith: *std.testing.Smith) !void {
 
         const w = fb.width();
         const h = fb.height();
-        try std.testing.expect(w >= 64 and w <= pw.config.max_w);
-        try std.testing.expect(h >= 64 and h <= pw.config.max_h);
+        try std.testing.expect(w >= pw.config.min_dim and w <= pw.config.max_w);
+        try std.testing.expect(h >= pw.config.min_dim and h <= pw.config.max_h);
         try std.testing.expect(@as(usize, @intCast(w)) * @as(usize, @intCast(h)) <= pw.config.max_pixels);
         try std.testing.expectEqual(res.packed_dims, fb.packedDims());
         try std.testing.expectEqual(@as(u32, @intCast(w)), res.packed_dims >> 16);

@@ -92,19 +92,20 @@ pub const Framebuffer = struct {
             if (!(hf <= @as(f32, @floatFromInt(config.max_h)))) {
                 h = config.max_h;
                 const wf: f32 = @as(f32, @floatFromInt(h)) * aspect;
-                w = if (wf < 64.0) 64 else math.clampI(math.roundI(wf), 64, config.max_w);
+                const min_dim_f: f32 = @floatFromInt(config.min_dim);
+                w = if (wf < min_dim_f) config.min_dim else math.clampI(math.roundI(wf), config.min_dim, config.max_w);
             } else {
                 h = math.roundI(hf);
                 if (h > config.max_h) {
                     h = config.max_h;
-                    w = math.clampI(math.roundI(@as(f32, @floatFromInt(h)) * aspect), 64, config.max_w);
+                    w = math.clampI(math.roundI(@as(f32, @floatFromInt(h)) * aspect), config.min_dim, config.max_w);
                 }
             }
             w &= ~@as(i32, 1);
             h &= ~@as(i32, 1);
         }
 
-        if (w < 64 or h < 64 or w > config.max_w or h > config.max_h or
+        if (w < config.min_dim or h < config.min_dim or w > config.max_w or h > config.max_h or
             (@as(usize, @intCast(w)) * @as(usize, @intCast(h)) > config.max_pixels))
         {
             w = config.base_w;
@@ -145,7 +146,7 @@ pub const Framebuffer = struct {
     }
 
     pub fn blendAlpha(self: *Framebuffer, x: i32, y: i32, sr: i32, sg: i32, sb: i32, a: f32) void {
-        if (x < 0 or x >= self.w or y < 0 or y >= self.h or a <= 0.0 or math.isNan(a)) return;
+        if (x < 0 or x >= self.w or y < 0 or y >= self.h or !(a > 0.0)) return;
         const slot = self.at(y, x);
         slot.* = color.Abgr.fromU32(slot.*).blendAlpha(sr, sg, sb, a).toU32();
     }

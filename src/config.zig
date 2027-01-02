@@ -10,6 +10,9 @@ comptime {
     if (@sizeOf(f32) != 4 or @sizeOf(u32) != 4) {
         @compileError("IEEE-754 32-bit float and 32-bit pixel words are required");
     }
+    if (min_dim <= 0 or min_dim > base_w or min_dim > base_h or base_w > max_w or base_h > max_h) {
+        @compileError("Framebuffer dimension bounds are inconsistent");
+    }
 }
 
 /// Framebuffer baseline & adaptive portrait limits (matching JS bridge contract).
@@ -19,6 +22,7 @@ pub const base_horizon: i32 = 104;
 pub const base_ground_h: f32 = @floatFromInt(base_h - base_horizon);
 pub const base_pixels: i32 = base_w * base_h;
 
+pub const min_dim: i32 = 64;
 pub const max_w: i32 = 320;
 pub const max_h: i32 = 420;
 pub const max_pixels: usize = 65_536;

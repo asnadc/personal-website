@@ -175,6 +175,7 @@ pub const Abgr = bitpack struct(u32) {
     }
 
     pub fn blendAlpha(self: Abgr, sr: i32, sg: i32, sb: i32, a_in: f32) Abgr {
+        if (!(a_in > 0.0)) return self;
         const a: f32 = if (a_in > 1.0) 1.0 else a_in;
         const dr: i32 = self.r;
         const dg: i32 = self.g;
