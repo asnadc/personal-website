@@ -92,14 +92,9 @@ pub const Framebuffer = struct {
             if (!(hf <= @as(f32, @floatFromInt(config.max_h)))) {
                 h = config.max_h;
                 const wf: f32 = @as(f32, @floatFromInt(h)) * aspect;
-                const min_dim_f: f32 = @floatFromInt(config.min_dim);
-                w = if (wf < min_dim_f) config.min_dim else math.clampI(math.roundI(wf), config.min_dim, config.max_w);
+                w = math.clampI(math.roundI(wf), config.min_dim, config.max_w);
             } else {
                 h = math.roundI(hf);
-                if (h > config.max_h) {
-                    h = config.max_h;
-                    w = math.clampI(math.roundI(@as(f32, @floatFromInt(h)) * aspect), config.min_dim, config.max_w);
-                }
             }
             w &= ~@as(i32, 1);
             h &= ~@as(i32, 1);
@@ -160,9 +155,7 @@ pub const Framebuffer = struct {
         var x0 = x0_in;
         var x1 = x1_in;
         if (x0 > x1) {
-            const tmp = x0;
-            x0 = x1;
-            x1 = tmp;
+            std.mem.swap(i32, &x0, &x1);
         }
         if (x1 < 0 or x0 >= self.w) return;
         const xs: usize = @intCast(math.maxI(x0, 0));
