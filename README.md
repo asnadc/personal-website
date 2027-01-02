@@ -4,7 +4,7 @@
 
 ## Overview
 
-This project replaces heavy frontend toolchains with low-level software rendering and raw web standards. Every part of the codebase — rendering engine, viewport sizing, frame pacing, input physics, Wasm ABI auditing, and typed HTML/CSS/Wasm-bridge generation — is written in zero-dependency **Zig** (`wasm32-freestanding` + host `std.Io`). No Emscripten, WASI, Binaryen, shell scripts, or external libraries are used; the build emits a single self-contained `index.html` that works on any static host and offline via `file://`.
+This project replaces heavy frontend toolchains with low-level software rendering and raw web standards. Every part of the codebase (rendering engine, viewport sizing, frame pacing, input physics, Wasm ABI auditing, and typed HTML/CSS/Wasm-bridge generation) is written in zero-dependency **Zig** (`wasm32-freestanding` + host `std.Io`). No Emscripten, WASI, Binaryen, shell scripts, or external libraries are used; the build emits a single self-contained `index.html` that works on any static host and offline via `file://`.
 
 ## Controls
 
@@ -66,7 +66,7 @@ This project replaces heavy frontend toolchains with low-level software renderin
 
 ## Build & Usage
 
-**Requirement:** **Zig** (see `minimum_zig_version` in `build.zig.zon`) — single standalone binary, no other tools required.
+**Requirement:** **Zig** (see `minimum_zig_version` in `build.zig.zon`): single standalone binary, no other tools required.
 
 | Command | Purpose |
 | :--- | :--- |
@@ -82,4 +82,4 @@ This project replaces heavy frontend toolchains with low-level software renderin
 
 ## License
 
-Distributed under the MIT License — see [LICENSE](LICENSE).
+Distributed under the MIT License. See [LICENSE](LICENSE).

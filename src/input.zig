@@ -1,5 +1,5 @@
 //! Persistent simulation clock, frame pacing (<= 60 Hz), pointer drag,
-//! and keyboard physics — immune to NaN / +/-INFINITY poisoning.
+//! and keyboard physics, immune to NaN / +/-INFINITY poisoning.
 
 const config = @import("config.zig");
 const math = @import("math.zig");
