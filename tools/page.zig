@@ -15,7 +15,7 @@ fn extractLicenseYear(text: []const u8) ?[4]u8 {
     for (digits[1..]) |c| {
         if (c < '0' or c > '9') return null;
     }
-    if (start + 4 < text.len and text[start + 4] != ' ') return null;
+    if (start + 4 < text.len and !std.ascii.isWhitespace(text[start + 4])) return null;
     return digits[0..4].*;
 }
 
@@ -101,7 +101,7 @@ comptime {
     std.debug.assert(site_meta.description.len > 0);
     std.debug.assert(std.mem.startsWith(u8, site_meta.canonical_url, "https://"));
     std.debug.assert(std.mem.startsWith(u8, site_meta.favicon_href, "data:image/svg+xml,"));
-    std.debug.assert(profile_links.len == 5);
+    std.debug.assert(profile_links.len > 0);
     for (profile_links, 0..) |link, i| {
         std.debug.assert(std.mem.startsWith(u8, link.href, "https://"));
         std.debug.assert(link.title.len > 0);
@@ -246,9 +246,14 @@ const js_bridge_prefix =
     \\)
     \\return;
     \\const rm = matchMedia("(prefers-reduced-motion: reduce)");
-    \\if (rm.matches) return;
     \\const canvas = document.getElementById("screen");
     \\if (!canvas) return;
+    \\let booted = false;
+    \\let start = () => {};
+    \\let stop = () => {};
+    \\const boot = async () => {
+    \\if (booted || rm.matches) return;
+    \\booted = true;
     \\try {
     \\const bytes = Uint8Array.from(atob("
 ;
@@ -300,11 +305,11 @@ const js_bridge_suffix =
     \\last = now;
     \\raf = requestAnimationFrame(frame);
     \\};
-    \\const start = () => {
+    \\start = () => {
     \\if (!raf && !document.hidden && !rm.matches)
     \\raf = requestAnimationFrame(frame);
     \\};
-    \\const stop = () => {
+    \\stop = () => {
     \\cancelAnimationFrame(raf);
     \\raf = last = 0;
     \\on_key(0, 0);
@@ -336,12 +341,16 @@ const js_bridge_suffix =
     \\document.addEventListener("visibilitychange", () =>
     \\document.hidden ? stop() : start(),
     \\);
-    \\if (rm.addEventListener)
-    \\rm.addEventListener("change", () => (rm.matches ? stop() : start()));
     \\start();
     \\} catch {
     \\canvas.style.display = "none";
     \\}
+    \\};
+    \\if (rm.addEventListener)
+    \\rm.addEventListener("change", () =>
+    \\rm.matches ? stop() : booted ? start() : boot(),
+    \\);
+    \\boot();
     \\})();
 ;
 
@@ -368,7 +377,8 @@ pub fn renderHtml(
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(alloc);
-    try out.ensureTotalCapacity(alloc, 8192 + b64_len);
+    const base_overhead = css_styles.len + js_bridge_prefix.len + js_bridge_suffix.len + 2048;
+    try out.ensureTotalCapacity(alloc, base_overhead + b64_len);
 
     try out.appendSlice(alloc, "<!doctype html>\n<html lang=\"");
     try appendHtmlEscaped(alloc, &out, site_meta.lang);
@@ -413,7 +423,7 @@ pub fn renderHtml(
 
     try out.appendSlice(alloc, "</p>\n<footer class=\"copyright\">©<time id=\"y\"></time> ");
     try appendHtmlEscaped(alloc, &out, site_meta.copyright_holder);
-    try out.appendSlice(alloc, "</footer>\n</main>\n<script>\n(async () => {\nconst y = document.getElementById(\"y\");\nconst fy = ");
+    try out.appendSlice(alloc, "</footer>\n</main>\n<script>\n(() => {\nconst y = document.getElementById(\"y\");\nconst fy = ");
     try out.appendSlice(alloc, &fallback_year);
     try out.appendSlice(alloc, ";\nconst cy = new Date().getFullYear();\nif (y) y.textContent = cy >= fy ? cy : fy;\n");
     try out.appendSlice(alloc, js_bridge_prefix);
@@ -440,6 +450,12 @@ test "extractLicenseYear parses copyright notice and rejects malformed text" {
     const parsed_eof = extractLicenseYear("Copyright (c) 1999") orelse return error.ExpectedYear;
     try std.testing.expectEqualStrings("1999", &parsed_eof);
 
+    const parsed_lf = extractLicenseYear("Copyright (c) 1999\n") orelse return error.ExpectedYear;
+    try std.testing.expectEqualStrings("1999", &parsed_lf);
+
+    const parsed_crlf = extractLicenseYear("Copyright (c) 1999\r\n") orelse return error.ExpectedYear;
+    try std.testing.expectEqualStrings("1999", &parsed_crlf);
+
     try std.testing.expectEqual(@as(?[4]u8, null), extractLicenseYear("Copyright (c) 199a Example"));
     try std.testing.expectEqual(@as(?[4]u8, null), extractLicenseYear("Copyright (c) 0999 Example"));
     try std.testing.expectEqual(@as(?[4]u8, null), extractLicenseYear("Copyright (c) 19999 Example"));
@@ -458,6 +474,17 @@ test "appendHtmlEscaped escapes special HTML characters" {
     try std.testing.expectEqualStrings("A &amp; &lt;B&gt; &quot;C&quot; • ©", out.items);
 }
 
+fn expectContainsFmt(
+    alloc: std.mem.Allocator,
+    haystack: []const u8,
+    comptime fmt: []const u8,
+    args: anytype,
+) !void {
+    const needle = try alloc.print(fmt, args);
+    defer alloc.free(needle);
+    try std.testing.expect(std.mem.find(u8, haystack, needle) != null);
+}
+
 test "renderHtml emits complete semantic page, metadata, links, and round-trip Base64 Wasm" {
     const alloc = std.testing.allocator;
     const sample_wasm = [_]u8{ 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00, 0xDE, 0xAD, 0xBE, 0xEF };
@@ -466,41 +493,44 @@ test "renderHtml emits complete semantic page, metadata, links, and round-trip B
     defer alloc.free(html);
 
     // Document framing & language
-    try std.testing.expect(std.mem.startsWith(u8, html, "<!doctype html>\n<html lang=\"en\">\n"));
+    const expected_head = try alloc.print("<!doctype html>\n<html lang=\"{s}\">\n", .{site_meta.lang});
+    defer alloc.free(expected_head);
+    try std.testing.expect(std.mem.startsWith(u8, html, expected_head));
     try std.testing.expect(std.mem.endsWith(u8, html, "</html>\n"));
 
-    // SEO, OpenGraph & inline SVG favicon
-    try std.testing.expect(std.mem.find(u8, html, "<title>asnadc | Andrea Sacco | dev</title>") != null);
-    try std.testing.expect(std.mem.find(u8, html, site_meta.description) != null);
-    try std.testing.expect(std.mem.find(u8, html, "<link rel=\"canonical\" href=\"https://asnadc.com\" />") != null);
-    try std.testing.expect(std.mem.find(u8, html, "<meta property=\"og:type\" content=\"website\" />") != null);
-    try std.testing.expect(std.mem.find(u8, html, "<meta property=\"og:locale\" content=\"en_US\" />") != null);
-    try std.testing.expect(std.mem.find(u8, html, site_meta.favicon_href) != null);
+    // SEO, OpenGraph & inline SVG favicon anchored to site_meta (SSOT)
+    try expectContainsFmt(alloc, html, "<title>{s}</title>", .{site_meta.title});
+    try expectContainsFmt(alloc, html, "<meta name=\"description\" content=\"{s}\" />", .{site_meta.description});
+    try expectContainsFmt(alloc, html, "<link rel=\"canonical\" href=\"{s}\" />", .{site_meta.canonical_url});
+    try expectContainsFmt(alloc, html, "<meta property=\"og:type\" content=\"{s}\" />", .{site_meta.og_type});
+    try expectContainsFmt(alloc, html, "<meta property=\"og:description\" content=\"{s}\" />", .{site_meta.og_description});
+    try expectContainsFmt(alloc, html, "<meta property=\"og:locale\" content=\"{s}\" />", .{site_meta.og_locale});
+    try expectContainsFmt(alloc, html, "<link rel=\"icon\" href=\"{s}\" type=\"image/svg+xml\" />", .{site_meta.favicon_href});
 
     // Canvas, heading, every profile link, and year-free footer markup with comptime JS fallback
     try std.testing.expect(std.mem.find(u8, html, "<canvas id=\"screen\" width=\"320\" height=\"180\" aria-hidden=\"true\"></canvas>") != null);
-    try std.testing.expect(std.mem.find(u8, html, "<h1>Andrea Sacco</h1>") != null);
+    try expectContainsFmt(alloc, html, "<h1>{s}</h1>", .{site_meta.heading});
     for (profile_links) |link| {
-        try std.testing.expect(std.mem.find(u8, html, link.href) != null);
-        try std.testing.expect(std.mem.find(u8, html, link.title) != null);
-        try std.testing.expect(std.mem.find(u8, html, link.label) != null);
+        try expectContainsFmt(
+            alloc,
+            html,
+            "<a href=\"{s}\" rel=\"me\" title=\"{s}\">{s}</a>",
+            .{ link.href, link.title, link.label },
+        );
     }
-    var footer_buf: [96]u8 = undefined;
-    const expected_footer = std.fmt.bufPrint(
-        &footer_buf,
+    try expectContainsFmt(
+        alloc,
+        html,
         "<footer class=\"copyright\">©<time id=\"y\"></time> {s}</footer>",
         .{site_meta.copyright_holder},
-    ) catch unreachable;
-    try std.testing.expect(std.mem.find(u8, html, expected_footer) != null);
+    );
     try std.testing.expect(std.mem.find(u8, html, "#y:not(:empty)::before") != null);
-
-    var fy_buf: [24]u8 = undefined;
-    const expected_fy = std.fmt.bufPrint(&fy_buf, "const fy = {s};", .{&fallback_year}) catch unreachable;
-    try std.testing.expect(std.mem.find(u8, html, expected_fy) != null);
+    try expectContainsFmt(alloc, html, "const fy = {s};", .{&fallback_year});
     try std.testing.expect(std.mem.find(u8, html, "if (y) y.textContent = cy >= fy ? cy : fy;") != null);
 
-    // Accessibility & reduced-motion dynamic listener
+    // Accessibility & lazy reduced-motion dynamic listener
     try std.testing.expect(std.mem.find(u8, html, "@media (prefers-reduced-motion: reduce)") != null);
+    try std.testing.expect(std.mem.find(u8, html, "const boot = async () => {") != null);
     try std.testing.expect(std.mem.find(u8, html, "rm.addEventListener(\"change\"") != null);
 
     // Round-trip decode of embedded Base64 payload

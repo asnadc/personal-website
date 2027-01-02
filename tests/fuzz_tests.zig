@@ -23,8 +23,8 @@ fn fuzzResizeInvariants(_: void, smith: *std.testing.Smith) !void {
 
         const w = fb.width();
         const h = fb.height();
-        try std.testing.expect(w >= 64 and w <= pw.config.max_w);
-        try std.testing.expect(h >= 64 and h <= pw.config.max_h);
+        try std.testing.expect(w >= pw.config.min_dim and w <= pw.config.max_w);
+        try std.testing.expect(h >= pw.config.min_dim and h <= pw.config.max_h);
         try std.testing.expect(@as(usize, @intCast(w)) * @as(usize, @intCast(h)) <= pw.config.max_pixels);
         try std.testing.expectEqual(res.packed_dims, fb.packedDims());
         try std.testing.expectEqual(@as(u32, @intCast(w)), res.packed_dims >> 16);
@@ -123,9 +123,11 @@ fn fuzzWasmAuditorAndPackager(_: void, smith: *std.testing.Smith) !void {
     if (pkg.auditWasm(wasm_data)) |stats| {
         try std.testing.expectEqual(wasm_data.len, stats.total_bytes);
         try std.testing.expectEqual(pkg.expected_mem_pages, stats.mem_pages);
-        try std.testing.expectEqual(@as(u32, 6), stats.export_count);
+        try std.testing.expectEqual(@as(u32, pkg.expected_exports.len), stats.export_count);
         try std.testing.expectEqual(pkg.expected_stack_size, stats.stack_ptr);
-        try std.testing.expect(stats.min_data_offset >= stats.stack_ptr);
+        if (stats.min_data_offset) |min_off| {
+            try std.testing.expect(min_off >= stats.stack_ptr);
+        }
     } else |_| {}
 
     const sample_wasm = wasm_data[0..@min(wasm_data.len, 256)];

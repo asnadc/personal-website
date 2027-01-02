@@ -1,6 +1,7 @@
 //! Persistent simulation clock, frame pacing (<= 60 Hz), pointer drag,
 //! and keyboard physics — immune to NaN / +/-INFINITY poisoning.
 
+const config = @import("config.zig");
 const math = @import("math.zig");
 
 pub const min_frame_dt: f32 = 0.014;
@@ -43,7 +44,7 @@ pub const SimState = struct {
             }
         } else if (kind == 1) {
             if (self.drag_active and self.drag_id == id and math.isFinite(x) and math.isFinite(y)) {
-                const safe_vw: f32 = if (math.isFinite(vw) and vw > 0.0) vw else 320.0;
+                const safe_vw: f32 = if (math.isFinite(vw) and vw > 0.0) vw else @as(f32, @floatFromInt(config.base_w));
                 const span_x = math.maxF(safe_vw * 0.45, 120.0);
                 self.target_steer = math.clampF(
                     self.drag_start_steer + (x - self.drag_start_x) / span_x,
@@ -59,7 +60,7 @@ pub const SimState = struct {
                     dy + 12.0
                 else
                     0.0;
-                const safe_vh: f32 = if (math.isFinite(vh) and vh > 0.0) vh else 180.0;
+                const safe_vh: f32 = if (math.isFinite(vh) and vh > 0.0) vh else @as(f32, @floatFromInt(config.base_h));
                 const span_y = math.maxF(safe_vh * 0.35, 90.0);
                 self.target_throttle = math.clampF(
                     self.drag_start_throttle + eff_dy / span_y,
@@ -99,7 +100,7 @@ pub const SimState = struct {
     /// Advance simulation clocks and smoothed controls.
     /// Returns true when a new frame should be rendered (<= 60 Hz pacing).
     pub fn advance(self: *SimState, dt_in: f32) bool {
-        var dt: f32 = if (dt_in <= 0.0 or math.isNan(dt_in)) 0.0 else dt_in;
+        var dt: f32 = if (!(dt_in > 0.0)) 0.0 else dt_in;
         dt = math.minF(dt, 0.1);
 
         self.frame_accum += dt;

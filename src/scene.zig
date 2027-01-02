@@ -66,7 +66,7 @@ pub const FrameCtx = struct {
     fog: color.Rgb,
 
     pub fn make(w: i32, h: i32, t: f32, jt: f32, steer: f32, throttle: f32) FrameCtx {
-        std.debug.assert(w >= 64 and h >= 64 and w <= config.max_w and h <= config.max_h);
+        std.debug.assert(w >= config.min_dim and h >= config.min_dim and w <= config.max_w and h <= config.max_h);
 
         const horizon: i32 = @divTrunc(h * config.base_horizon + @divTrunc(config.base_h, 2), config.base_h);
         const ground_h: f32 = @floatFromInt(h - horizon);

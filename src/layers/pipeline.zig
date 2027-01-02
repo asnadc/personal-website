@@ -9,7 +9,7 @@ pub const entities = @import("entities.zig");
 
 pub const LayerFn = *const fn (*const scene.FrameCtx, *fb_mod.Framebuffer) void;
 
-/// Declarative back-to-front layer order — unrolled at comptime (zero indirect calls / zero Wasm Table).
+/// Declarative back-to-front layer order — unrolled at comptime (zero indirect calls).
 pub const journey_layers = [_]LayerFn{
     sky.drawSky,
     sky.drawStars,

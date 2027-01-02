@@ -24,11 +24,7 @@ export fn get_fb() [*]u32 {
 }
 
 export fn resize(vw: i32, vh: i32) u32 {
-    const res = g_fb.resize(vw, vh);
-    if (res.changed) {
-        g_sim.markDirty();
-    }
-    return res.packed_dims;
+    return pw.engine.resizeEngine(&g_fb, &g_sim, vw, vh);
 }
 
 export fn on_ptr(kind: i32, id: i32, x: f32, y: f32, vw: f32, vh: f32) void {

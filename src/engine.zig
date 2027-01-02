@@ -7,6 +7,14 @@ const input = @import("input.zig");
 const pipeline = @import("layers/pipeline.zig");
 const scene = @import("scene.zig");
 
+pub fn resizeEngine(fb: *fb_mod.Framebuffer, sim: *input.SimState, vw: i32, vh: i32) u32 {
+    const res = fb.resize(vw, vh);
+    if (res.changed) {
+        sim.markDirty();
+    }
+    return res.packed_dims;
+}
+
 pub fn tickEngine(fb: *fb_mod.Framebuffer, sim: *input.SimState, dt: f32) i32 {
     if (!sim.advance(dt)) return 0;
     const ctx = scene.FrameCtx.make(
@@ -29,12 +37,8 @@ pub const Engine = struct {
         return .{ .fb = fb_mod.Framebuffer.init(storage) };
     }
 
-    pub fn resize(self: *Engine, vw: i32, vh: i32) u32 {
-        const res = self.fb.resize(vw, vh);
-        if (res.changed) {
-            self.sim.markDirty();
-        }
-        return res.packed_dims;
+    pub inline fn resize(self: *Engine, vw: i32, vh: i32) u32 {
+        return resizeEngine(&self.fb, &self.sim, vw, vh);
     }
 
     pub inline fn onPtr(self: *Engine, kind: i32, id: i32, x: f32, y: f32, vw: f32, vh: f32) void {
